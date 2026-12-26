@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+server/node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Environment & secrets
+.env
+*.env.local
+server/.env
+ml-service/.env
+frontend/.env
+supabase.txt
+vercel token.txt
+*token*.txt
+.vercel/
+frontend/.vercel/
+
+# Local databases & runtime files
+data/*.db
+data/*.db-wal
+data/*.db-shm
+uploads/*
+!uploads/.gitkeep
+
+# Build outputs
+frontend/dist/
+dist/
+build/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

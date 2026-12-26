@@ -1,0 +1,41 @@
+{
+  "trained_at": "2026-12-26T11:31:47.721252+00:00",
+  "database_path": "C:\\Users\\dayan\\OneDrive\\Desktop\\Nemotron\\Job Recomendation system\\data\\resume_jobs.db",
+  "skills_count": 151,
+  "active_jobs_count": 31,
+  "training_samples": 248,
+  "feature_count": 25,
+  "domain_classes": [
+    "AI & Machine Learning",
+    "Cloud, DevOps & Infrastructure",
+    "Core Engineering",
+    "Cybersecurity",
+    "Data Analytics & Engineering",
+    "Education & Research",
+    "Finance & Accounting",
+    "Healthcare",
+    "Legal & Compliance",
+    "Logistics & Operations",
+    "Marketing & HR",
+    "Product, Sales & Business",
+    "Software & Web Development",
+    "UI/UX & Design"
+  ],
+  "ats_regressor": {
+    "algorithm": "VotingRegressor (GradientBoosting + RandomForest + Ridge)",
+    "r2_holdout": 0.9491,
+    "r2_cv5": 0.9404,
+    "mae_points": 4.53,
+    "rmse_points": 5.4
+  },
+  "domain_classifier": {
+    "algorithm": "TF-IDF (1-2 ngrams) + Balanced LogisticRegression",
+    "accuracy_holdout": 0.8571,
+    "macro_f1_holdout": 0.8577
+  },
+  "similarity_vectorizer": {
+    "algorithm": "TF-IDF Cosine Similarity",
+    "vocabulary_size": 3783
+  },
+  "corpus_note": "Models are trained locally on your system's SQLite skills/jobs catalogue paired with stratified synthetic multi-domain resume samples across 4 quality tiers."
+}
