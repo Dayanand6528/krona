@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import { ArrowRight, KeyRound, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { BOLIVIAN_BANDS, ColorSpine, KronaLogo, OrbitalMotif, EditorialTag } from '../../components/KronaBrand';
+import { BOLIVIAN_BANDS, ColorSpine, OrbitalMotif, EditorialTag } from '../../components/KronaBrand';
 
 const loginSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -132,8 +132,7 @@ function AnimatedAuthShell({ children, badge, headline, subline }) {
         <div className="absolute top-1/2 left-10 h-3 w-3 rounded-full bg-[#C62828] anim-node" />
         <div className="absolute bottom-14 right-20 h-4 w-4 rounded-full bg-[#97BAB3] anim-node" />
 
-        <div className="relative z-10 flex items-center justify-between">
-          <KronaLogo size="md" light showSubtitle />
+        <div className="relative z-10 flex items-center justify-end">
           <span className="rounded-full bg-[#FAF6E9]/12 ring-1 ring-[#FAF6E9]/20 px-3.5 py-1 text-xs font-medium text-[#F0E3B7]">
             {badge}
           </span>
@@ -206,7 +205,7 @@ export function LoginPage() {
     <AnimatedAuthShell
       badge="Sign In"
       headline="Your next role starts with clarity."
-      subline="Sign in with your email and password to access your resume score, matched jobs, and personalized insights."
+      subline="Sign in with your email and password to access your resume score, ATS insights, and PDF enhancements."
     >
       <div className="mb-5 grid grid-cols-2 rounded-2xl bg-[#F5EED6] p-1 gap-1">
         <span className="rounded-xl bg-[#371E3B] py-2 text-center text-xs font-semibold text-[#FAF6E9] shadow-soft">Sign In</span>
@@ -494,7 +493,7 @@ export function ForgotPasswordPage() {
 export function ResetPasswordPage() {
   const { toast } = useToast();
   const navigate = useNavigate();
-  const params = new URLSearchParams(window.location.search);
+  const [params] = useSearchParams();
   const [email, setEmail] = useState(params.get('email') || '');
   const [code, setCode] = useState(params.get('code') || params.get('token') || '');
   const [password, setPassword] = useState('');

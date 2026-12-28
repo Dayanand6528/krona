@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Menu, X, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ColorSpine, KronaLogo } from '../components/KronaBrand';
 
 export default function PublicLayout() {
   const { user } = useAuth();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
+  const isAuthPage = ['/login', '/register', '/forgot-password', '/reset-password'].includes(location.pathname);
 
   const navItems = [
     { to: '/about', label: 'About' },
@@ -92,20 +94,22 @@ export default function PublicLayout() {
         <Outlet />
       </main>
 
-      <footer className="bg-[#371E3B] text-[#FAF6E9]">
-        <ColorSpine thickness="h-1.5" />
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 flex flex-col md:flex-row items-center justify-between gap-6">
-          <KronaLogo size="sm" light showSubtitle />
-          <p className="text-xs text-[#C5DBD6] text-center">
-            Private resume analysis, PDF export, and role matching.
-          </p>
-          <div className="flex items-center gap-6 text-sm font-medium text-[#F0E3B7]">
-            <Link to="/about" className="hover:text-[#97BAB3] transition">About</Link>
-            <Link to="/how-it-works" className="hover:text-[#97BAB3] transition">How It Works</Link>
-            <Link to="/contact" className="hover:text-[#97BAB3] transition">Contact</Link>
+      {!isAuthPage && (
+        <footer className="bg-[#371E3B] text-[#FAF6E9]">
+          <ColorSpine thickness="h-1.5" />
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 flex flex-col md:flex-row items-center justify-between gap-6">
+            <KronaLogo size="sm" light showSubtitle />
+            <p className="text-xs text-[#C5DBD6] text-center">
+              Private resume analysis, PDF export, and ATS readiness scoring.
+            </p>
+            <div className="flex items-center gap-6 text-sm font-medium text-[#F0E3B7]">
+              <Link to="/about" className="hover:text-[#97BAB3] transition">About</Link>
+              <Link to="/how-it-works" className="hover:text-[#97BAB3] transition">How It Works</Link>
+              <Link to="/contact" className="hover:text-[#97BAB3] transition">Contact</Link>
+            </div>
           </div>
-        </div>
-      </footer>
+        </footer>
+      )}
     </div>
   );
 }
