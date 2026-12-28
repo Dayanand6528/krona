@@ -16,7 +16,6 @@ import ResumeAnalysisPage from './pages/candidate/ResumeAnalysisPage';
 import JobsPage from './pages/candidate/JobsPage';
 import JobMatchDetailPage from './pages/candidate/JobMatchDetailPage';
 import SkillGapsPage from './pages/candidate/SkillGapsPage';
-import ApplicationsPage from './pages/candidate/ApplicationsPage';
 import ProfilePage from './pages/candidate/ProfilePage';
 import NotificationsPage from './pages/candidate/NotificationsPage';
 
@@ -36,6 +35,13 @@ function ProtectedRoute({ children, adminOnly = false }) {
   return children;
 }
 
+function GuestOnlyRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return <KronaLoader fullScreen message="Loading..." />;
+  if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />;
+  return children;
+}
+
 export default function App() {
   const [introDone, setIntroDone] = useState(false);
 
@@ -51,8 +57,8 @@ export default function App() {
           <Route path="/how-it-works" element={<HowItWorksPage />} />
           <Route path="/features" element={<FeaturesPage />} />
           <Route path="/contact" element={<ContactPage />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/login" element={<GuestOnlyRoute><LoginPage /></GuestOnlyRoute>} />
+          <Route path="/register" element={<GuestOnlyRoute><RegisterPage /></GuestOnlyRoute>} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
         </Route>
@@ -65,7 +71,7 @@ export default function App() {
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/recommendations/:recommendationId" element={<JobMatchDetailPage />} />
           <Route path="/skill-gaps" element={<SkillGapsPage />} />
-          <Route path="/applications" element={<ApplicationsPage />} />
+          <Route path="/applications" element={<Navigate to="/analysis" replace />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
         </Route>

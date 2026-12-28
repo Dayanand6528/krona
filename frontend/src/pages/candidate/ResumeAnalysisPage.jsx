@@ -18,11 +18,53 @@ import {
   Square,
   Edit3,
   Copy,
+  ExternalLink,
 } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { EditorialTag } from '../../components/KronaBrand';
 import { ScoreRing, ShardMeter, SkillBadge, LoadingState, EmptyState, Modal } from '../../components/UI';
+
+const INLINE_URL_RE = /(\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|https?:\/\/[^\s,)|]+|(?:www\.)?(?:linkedin|github|instagram)\.com\/[A-Za-z0-9._\-/%]+|\b[A-Za-z0-9][A-Za-z0-9\-]*\.(?:vercel\.app|netlify\.app|github\.io|dev|me|io)(?:\/[^\s,)|]*)?)/gi;
+
+function normalizeHref(raw) {
+  const s = String(raw || '').trim().replace(/[.,;:!?]+$/, '');
+  if (!s) return '';
+  if (/^(https?:\/\/|mailto:|tel:)/i.test(s)) return s;
+  if (s.includes('@')) return `mailto:${s}`;
+  return `https://${s}`;
+}
+
+function LinkifiedText({ text, className = '' }) {
+  if (!text) return null;
+  const parts = [];
+  const src = String(text);
+  INLINE_URL_RE.lastIndex = 0;
+  let last = 0;
+  let m;
+  while ((m = INLINE_URL_RE.exec(src)) !== null) {
+    if (m.index > last) parts.push(src.slice(last, m.index));
+    const raw = m[0];
+    const clean = raw.replace(/[.,;:!?]+$/, '');
+    const trailing = raw.slice(clean.length);
+    const href = normalizeHref(clean);
+    parts.push(
+      <a
+        key={`${m.index}-${clean}`}
+        href={href}
+        target={href.startsWith('mailto:') ? undefined : '_blank'}
+        rel="noopener noreferrer"
+        className="underline decoration-[#6D9DB1] underline-offset-2 text-[#23566B] font-medium hover:text-[#371E3B] break-all"
+      >
+        {clean}
+      </a>
+    );
+    if (trailing) parts.push(trailing);
+    last = m.index + raw.length;
+  }
+  if (last < src.length) parts.push(src.slice(last));
+  return <span className={className}>{parts}</span>;
+}
 
 function downloadBlob(blob, filename) {
   const url = window.URL.createObjectURL(blob);
@@ -242,9 +284,20 @@ export default function ResumeAnalysisPage() {
             </div>
           </div>
           {dom.predicted_domain && (
-            <div className="mt-4 w-full rounded-2xl bg-[#E3EFEC] p-3.5 text-left">
-              <p className="text-[11px] font-semibold text-[#4B7B8F]">Best-matching career area</p>
-              <p className="font-display text-sm font-bold text-[#371E3B] mt-0.5">{dom.predicted_domain} ({dom.confidence}%)</p>
+            <div className="mt-4 w-full rounded-2xl bg-[#E3EFEC] p-3.5 text-left space-y-2">
+              <div>
+                <p className="text-[11px] font-semibold text-[#4B7B8F]">Best-matching career area</p>
+                <p className="font-display text-sm font-bold text-[#371E3B] mt-0.5">{dom.predicted_domain} ({dom.confidence}%)</p>
+              </div>
+              {Array.isArray(dom.top_domains) && dom.top_domains.length > 1 && (
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[#371E3B]/8">
+                  {dom.top_domains.slice(1, 3).map((d) => (
+                    <span key={d.domain} className="rounded-full bg-[#FFFCF4] px-2.5 py-0.5 text-[10px] font-medium text-[#534A72]">
+                      {d.domain} ({d.probability}%)
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -406,7 +459,36 @@ export default function ResumeAnalysisPage() {
             <div><span className="text-xs text-[#716893] block">Experience</span><strong className="text-[#371E3B]">{pd.estimated_years_experience ?? 0} yrs</strong></div>
             <div><span className="text-xs text-[#716893] block">Education</span><strong className="text-[#371E3B]">{pd.highest_education || 'Not found'}</strong></div>
           </div>
-          {pd.summary && <p className="text-sm text-[#534A72] pt-3 border-t border-[#371E3B]/8 leading-relaxed">{pd.summary}</p>}
+          {pd.summary && <p className="text-sm text-[#534A72] pt-3 border-t border-[#371E3B]/8 leading-relaxed"><LinkifiedText text={pd.summary} /></p>}
+          {(() => {
+            const links = [...new Set([
+              ...(pd.contact?.linkedin_url ? [normalizeHref(pd.contact.linkedin_url)] : []),
+              ...(pd.contact?.github_url ? [normalizeHref(pd.contact.github_url)] : []),
+              ...(pd.contact?.instagram_url ? [normalizeHref(pd.contact.instagram_url)] : []),
+              ...(pd.contact?.portfolio_url ? [normalizeHref(pd.contact.portfolio_url)] : []),
+              ...(pd.hyperlinks || []).map(normalizeHref),
+            ].filter(Boolean))];
+            if (!links.length) return null;
+            return (
+              <div className="pt-3 border-t border-[#371E3B]/8 space-y-1.5">
+                <p className="text-[11px] font-semibold text-[#716893] uppercase tracking-wider">Hyperlinks preserved ({links.length})</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {links.map((u) => (
+                    <a
+                      key={u}
+                      href={u}
+                      target={u.startsWith('mailto:') || u.startsWith('tel:') ? undefined : '_blank'}
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#E1EEF3] px-2.5 py-1 text-[11px] font-medium text-[#23566B] hover:bg-[#6D9DB1] hover:text-white transition max-w-full truncate"
+                    >
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{u.replace(/^https?:\/\/(www\.)?/i, '').replace(/^(mailto:|tel:)/i, '')}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="card p-6 space-y-4">
@@ -437,9 +519,19 @@ export default function ResumeAnalysisPage() {
         <div className="card p-6 space-y-4">
           <h2 className="font-display text-base font-bold text-[#371E3B] flex items-center gap-2"><Briefcase className="h-4 w-4 text-[#6D9DB1]" /> Experience &amp; Internships</h2>
           {[...(pd.experience || []), ...(pd.internships || [])].map((item, idx) => (
-            <div key={idx} className="rounded-2xl bg-[#FAF6E9] p-3.5">
-              <p className="text-sm font-semibold text-[#371E3B]">{item.title}</p>
-              {item.details && <p className="text-xs text-[#534A72] mt-1 leading-relaxed">{item.details}</p>}
+            <div key={idx} className="rounded-2xl bg-[#FAF6E9] p-3.5 space-y-1">
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-sm font-semibold text-[#371E3B]">{item.title}</p>
+                {item.date && <span className="text-[11px] font-medium text-[#716893] shrink-0">{item.date}</span>}
+              </div>
+              {item.subtitle && <p className="text-xs font-medium text-[#4B7B8F]"><LinkifiedText text={item.subtitle} /></p>}
+              {Array.isArray(item.bullets) && item.bullets.length > 0 ? (
+                <ul className="list-disc pl-4 space-y-1 text-xs text-[#534A72] pt-0.5 leading-relaxed">
+                  {item.bullets.map((b, bi) => <li key={bi}><LinkifiedText text={b} /></li>)}
+                </ul>
+              ) : item.details ? (
+                <p className="text-xs text-[#534A72] leading-relaxed"><LinkifiedText text={item.details} /></p>
+              ) : null}
             </div>
           ))}
           {(pd.experience?.length || 0) + (pd.internships?.length || 0) === 0 && (
@@ -447,20 +539,66 @@ export default function ResumeAnalysisPage() {
           )}
         </div>
 
-        <div className="card p-6 space-y-4">
+        <div className="card p-6 space-y-5">
           <h2 className="font-display text-base font-bold text-[#371E3B] flex items-center gap-2"><GraduationCap className="h-4 w-4 text-[#4B7B8F]" /> Education, Projects &amp; Certificates</h2>
-          {(pd.education || []).map((e, i) => (
-            <div key={i} className="rounded-2xl bg-[#F5EED6] p-3.5 text-xs">
-              <p className="font-semibold text-[#371E3B]">{e.degree}</p>
-              <p className="text-[#534A72] mt-0.5">{[e.institution, e.graduation_year, e.grade].filter(Boolean).join(' · ') || e.raw}</p>
+
+          {(pd.education || []).length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#716893]">Education</p>
+              {(pd.education || []).map((e, i) => (
+                <div key={i} className="rounded-2xl bg-[#F5EED6] p-3.5 text-xs space-y-0.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-semibold text-[#371E3B]">{e.degree || e.title}</p>
+                    {e.date && <span className="text-[11px] text-[#716893] shrink-0">{e.date}</span>}
+                  </div>
+                  <p className="text-[#534A72]"><LinkifiedText text={[e.institution !== e.degree ? e.institution : '', e.graduation_year, e.grade].filter(Boolean).join(' · ') || e.subtitle || e.raw} /></p>
+                </div>
+              ))}
             </div>
-          ))}
-          {(pd.projects || []).map((p, i) => (
-            <div key={i} className="text-xs flex items-start gap-2"><FolderGit2 className="h-4 w-4 mt-0.5 text-[#716893] shrink-0" /><div><strong>{p.title}</strong> — {p.details}</div></div>
-          ))}
-          {(pd.certifications || []).map((c, i) => (
-            <div key={i} className="text-xs flex items-center gap-2"><Award className="h-4 w-4 text-[#E5941C] shrink-0" /><span>{c}</span></div>
-          ))}
+          )}
+
+          {(pd.projects || []).length > 0 && (
+            <div className="space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#716893]">Projects ({pd.projects.length})</p>
+              {(pd.projects || []).map((p, i) => (
+                <div key={i} className="rounded-2xl bg-[#FAF6E9] border border-[#371E3B]/8 p-3.5 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-xs font-bold text-[#371E3B] flex items-start gap-2 leading-snug">
+                      <FolderGit2 className="h-4 w-4 mt-0.5 text-[#6D9DB1] shrink-0" />
+                      <span>{p.title}</span>
+                    </h3>
+                    {p.date && <span className="text-[11px] text-[#716893] shrink-0">{p.date}</span>}
+                  </div>
+                  {p.subtitle && (
+                    <p className="text-[11px] font-medium text-[#4B7B8F] pl-6">
+                      <LinkifiedText text={p.subtitle} />
+                    </p>
+                  )}
+                  {Array.isArray(p.bullets) && p.bullets.length > 0 ? (
+                    <ul className="list-disc pl-10 space-y-1 text-xs text-[#534A72] leading-relaxed">
+                      {p.bullets.map((b, bi) => <li key={bi}><LinkifiedText text={b} /></li>)}
+                    </ul>
+                  ) : p.details ? (
+                    <p className="text-xs text-[#534A72] pl-6 leading-relaxed"><LinkifiedText text={p.details} /></p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(pd.certifications || []).length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#716893]">Certifications &amp; Achievements</p>
+              <div className="space-y-1.5">
+                {(pd.certifications || []).map((c, i) => (
+                  <div key={i} className="text-xs flex items-start gap-2 rounded-xl bg-[#F5EED6]/60 px-3 py-2">
+                    <Award className="h-4 w-4 text-[#E5941C] shrink-0 mt-0.5" />
+                    <span className="text-[#371E3B]"><LinkifiedText text={c} /></span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

@@ -11,7 +11,6 @@ import {
   Briefcase,
   GraduationCap,
   Crosshair,
-  ExternalLink,
 } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
@@ -22,7 +21,6 @@ export default function JobMatchDetailPage() {
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [rec, setRec] = useState(null);
-  const [applying, setApplying] = useState(false);
 
   useEffect(() => {
     api.get(`/recommendations/${recommendationId}`)
@@ -45,19 +43,6 @@ export default function JobMatchDetailPage() {
     }
   };
 
-  const handleApply = async () => {
-    setApplying(true);
-    try {
-      await api.post('/applications', { job_id: rec.job_id, resume_id: rec.resume_id });
-      setRec({ ...rec, application_status: 'Applied' });
-      toast('Application tracked in your local account!', 'success');
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      setApplying(false);
-    }
-  };
-
   if (loading) return <LoadingState message="Loading match breakdown..." />;
   if (!rec) return <div className="card p-10 text-center text-sm text-[#716893]">Recommendation not found.</div>;
 
@@ -66,7 +51,7 @@ export default function JobMatchDetailPage() {
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       <Link to="/jobs" className="inline-flex items-center gap-1.5 text-sm font-medium text-[#534A72] hover:text-[#371E3B]">
-        <ArrowLeft className="h-4 w-4" /> Back to Jobs
+        <ArrowLeft className="h-4 w-4" /> Back to Role Benchmarks
       </Link>
 
       {/* Header card */}
@@ -84,18 +69,13 @@ export default function JobMatchDetailPage() {
             <span className="inline-flex items-center gap-1"><GraduationCap className="h-3.5 w-3.5" /> {rec.education_required}</span>
           </div>
           <div className="flex flex-wrap gap-2 pt-3">
-            <button onClick={handleApply} disabled={applying || Boolean(rec.application_status)} className="btn-primary !py-2">
-              {rec.application_status ? `Applied (${rec.application_status})` : 'Track Application'}
-            </button>
+            <Link to="/analysis" className="btn-primary !py-2">
+              Enhance My Resume
+            </Link>
             <button onClick={toggleSave} className="btn-secondary !py-2">
               {rec.is_saved ? <BookmarkCheck className="h-4 w-4 text-[#371E3B]" /> : <Bookmark className="h-4 w-4" />}
-              {rec.is_saved ? 'Saved' : 'Save Job'}
+              {rec.is_saved ? 'Saved Benchmark' : 'Save Benchmark'}
             </button>
-            {rec.application_url && (
-              <a href={rec.application_url} target="_blank" rel="noreferrer" className="btn-secondary !py-2">
-                Demo Link <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
           </div>
         </div>
 

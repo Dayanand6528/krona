@@ -224,6 +224,17 @@ function initSchema(db) {
       created_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS email_otps (
+      otp_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL COLLATE NOCASE,
+      purpose TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      attempts INTEGER DEFAULT 0,
+      expires_at TEXT NOT NULL,
+      used INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS contact_messages (
       message_id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -242,6 +253,7 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_recs_resume ON job_recommendations(resume_id);
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
     CREATE INDEX IF NOT EXISTS idx_apps_user ON job_applications(user_id);
+    CREATE INDEX IF NOT EXISTS idx_email_otps_lookup ON email_otps(email, purpose);
   `);
 }
 

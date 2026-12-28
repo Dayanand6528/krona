@@ -56,7 +56,7 @@ export default function UploadResumePage() {
 
     try {
       const t1 = setTimeout(() => { setProgress(48); setStage('Reading text and sections...'); }, 400);
-      const t2 = setTimeout(() => { setProgress(76); setStage('Calculating your score and matching jobs...'); }, 1100);
+      const t2 = setTimeout(() => { setProgress(76); setStage('Calculating your ATS score and editing tips...'); }, 1100);
       const { data } = await api.post('/resumes/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
@@ -64,7 +64,7 @@ export default function UploadResumePage() {
       clearTimeout(t2);
       setProgress(100);
       setStage('All done! Opening your report...');
-      toast(`Resume scored ${data.resume.ats_readiness_score}/100 with ${data.recommendations_count} matching jobs.`, 'success');
+      toast(`Resume scored ${data.resume.ats_readiness_score}/100 with ${data.recommendations_count} role benchmarks ready.`, 'success');
       setSelectedFile(null);
       loadResumes();
       await refreshUser();
@@ -112,7 +112,7 @@ export default function UploadResumePage() {
         <EditorialTag label="Resume Upload" />
         <h1 className="mt-2 font-display text-3xl font-bold text-[#371E3B]">Upload your resume</h1>
         <p className="text-sm text-[#534A72] mt-1">
-          Your file stays private on your computer. We check its skills, score its readiness, and find matching jobs.
+          Upload your PDF or DOCX resume to extract skills, evaluate your ATS score, and download an enhanced single-page PDF.
         </p>
       </div>
 

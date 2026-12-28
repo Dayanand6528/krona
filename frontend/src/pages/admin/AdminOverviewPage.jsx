@@ -1,42 +1,61 @@
-﻿import React, { useEffect, useState } from 'react';
+﻿import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Users, FileText, Briefcase, Target, Tags, Cpu, Activity } from 'lucide-react';
+import { Users, Upload, FileDown, Activity, LogIn, RefreshCw, Cpu, Tags } from 'lucide-react';
 import api from '../../services/api';
 import { StatCard, LoadingState } from '../../components/UI';
+import CloudUnlockBar from '../../components/CloudUnlockBar';
 
 export default function AdminOverviewPage() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState(null);
+  const [recentLogins, setRecentLogins] = useState([]);
 
-  useEffect(() => {
-    api.get('/admin/dashboard')
-      .then((res) => setData(res.data))
-      .finally(() => setLoading(false));
+  const load = useCallback((isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    Promise.all([
+      api.get('/admin/dashboard'),
+      api.get('/admin/activity', { params: { category: 'Auth', limit: 30 } }).catch(() => ({ data: { logs: [] } })),
+    ])
+      .then(([dash, authLogs]) => {
+        setData(dash.data);
+        setRecentLogins((authLogs.data?.logs || []).filter((l) => l.action === 'USER_LOGIN' || l.action === 'USER_LOGIN_FAILED' || l.action === 'USER_REGISTERED').slice(0, 8));
+      })
+      .finally(() => { setLoading(false); setRefreshing(false); });
   }, []);
 
-  if (loading) return <LoadingState message="Loading admin overview..." />;
+  useEffect(() => { load(); }, [load]);
+
+  if (loading) return <LoadingState message="Loading synced admin overview..." />;
   const s = data?.stats || {};
   const model = data?.model_info || {};
+  const needsUnlock = Boolean(data?.needs_cloud_auth);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[#371E3B]">Admin Dashboard</h1>
-          <p className="text-sm text-[#716893] mt-0.5">Manage jobs, skills, users, and scoring insights in one place.</p>
+          <p className="text-sm text-[#716893] mt-0.5">
+            {data?.source === 'supabase' ? '100% live synced data from your Supabase database.' : 'Synced platform overview across users, uploads, downloads, and activity.'}
+          </p>
         </div>
         <div className="flex gap-2">
-          <Link to="/admin/jobs" className="btn-primary !py-2 !text-xs">Manage Jobs</Link>
-          <Link to="/admin/model" className="btn-secondary !py-2 !text-xs"><Cpu className="h-3.5 w-3.5" /> ML Studio</Link>
+          <button type="button" onClick={() => load(true)} disabled={refreshing} className="btn-secondary !py-2 !text-xs">
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> {refreshing ? 'Syncing...' : 'Refresh'}
+          </button>
+          <Link to="/admin/users" className="btn-primary !py-2 !text-xs">All Users</Link>
         </div>
       </div>
 
+      {needsUnlock && <CloudUnlockBar onUnlocked={() => load(true)} />}
+
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard onClick={() => navigate('/admin/users')} icon={Users} label="Total Users" value={s.total_users ?? 0} hint="Click to manage users" accent="indigo" />
-        <StatCard onClick={() => navigate('/admin/analytics')} icon={FileText} label="Resumes Analyzed" value={s.total_resumes ?? 0} hint={`Avg ATS: ${s.avg_ats_score ?? 0}/100`} accent="emerald" />
-        <StatCard onClick={() => navigate('/admin/jobs')} icon={Briefcase} label="Active / Total Jobs" value={`${s.active_jobs ?? 0} / ${s.total_jobs ?? 0}`} hint="Click to manage jobs" accent="amber" />
-        <StatCard onClick={() => navigate('/admin/skills')} icon={Target} label="Recommendations" value={s.total_recommendations ?? 0} hint={`${s.total_skills ?? 0} canonical skills`} accent="indigo" />
+        <StatCard onClick={() => navigate('/admin/users')} icon={Users} label="Registered Users" value={s.total_users ?? 0} hint="Synced from database" accent="indigo" />
+        <StatCard onClick={() => navigate('/admin/users')} icon={Upload} label="Uploader Uses" value={s.total_uploads ?? s.total_resumes ?? 0} hint={`${s.total_resumes ?? 0} saved · Avg ATS: ${s.avg_ats_score ?? 0}`} accent="emerald" />
+        <StatCard onClick={() => navigate('/admin/users')} icon={FileDown} label="PDF Downloads" value={s.total_downloads ?? 0} hint="Reports + Enhanced PDFs" accent="amber" />
+        <StatCard onClick={() => navigate('/admin/activity')} icon={Activity} label="Tracked Events" value={s.total_events ?? (data?.recent_activity || []).length} hint="Click to view all activity" accent="indigo" />
       </div>
 
       <div className="grid lg:grid-cols-12 gap-6">
@@ -83,6 +102,47 @@ export default function AdminOverviewPage() {
             {(data?.recent_activity || []).length === 0 && <p className="text-xs text-[#716893]">No activity recorded yet.</p>}
           </div>
         </div>
+      </div>
+
+      {/* Recent Sign-Ins & Registrations (shown right here instead of email spam!) */}
+      <div className="card p-6">
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <h2 className="text-base font-bold text-[#371E3B] flex items-center gap-2">
+            <LogIn className="h-4 w-4 text-[#6D9DB1]" /> Recent User Sign-Ins
+          </h2>
+          <Link to="/admin/activity" className="text-xs font-semibold text-[#6D9DB1] hover:text-[#371E3B] underline underline-offset-4">
+            Filter Auth Events →
+          </Link>
+        </div>
+        {recentLogins.length === 0 ? (
+          <p className="text-xs text-[#716893]">No user sign-ins recorded yet.</p>
+        ) : (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {recentLogins.map((l) => (
+              <Link
+                key={l.log_id}
+                to={l.actor_user_id ? `/admin/activity?user=${l.actor_user_id}` : '/admin/activity'}
+                className="rounded-2xl bg-[#FAF6E9] border border-[#371E3B]/8 p-3.5 hover:bg-[#F0E3B7]/50 transition space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    l.action === 'USER_LOGIN_FAILED'
+                      ? 'bg-[#FDECEC] text-[#C62828]'
+                      : l.action === 'USER_REGISTERED'
+                      ? 'bg-[#E3EFEC] text-[#371E3B]'
+                      : 'bg-[#E1EEF3] text-[#371E3B]'
+                  }`}>
+                    {l.action === 'USER_LOGIN_FAILED' ? 'Failed' : l.action === 'USER_REGISTERED' ? 'New Sign-Up' : 'Signed In'}
+                  </span>
+                  <span className="text-[10px] text-[#716893]">{new Date(l.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+                <p className="text-xs font-bold text-[#371E3B] truncate">{l.actor_name || 'Unknown'}</p>
+                <p className="text-[11px] text-[#716893] truncate">{l.actor_email}</p>
+                <p className="text-[10px] text-[#534A72]">{new Date(l.created_at).toLocaleDateString()}</p>
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

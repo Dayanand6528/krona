@@ -3,9 +3,32 @@ import { generateEditedResumePdfBlob, generateReportPdfBlob } from './pdfClient'
 import { extractDocumentTextInBrowser, parseResumeTextFull } from './resumeParserClient';
 
 const STORE_KEY = 'krona_local_db_v2';
+const ADMIN_TOKEN_KEY = 'krona_cloud_admin_token';
 const ADMIN_EMAIL = 'dayanand6528@gmail.com';
 const ADMIN_PASSWORD_SALT = 'krona-admin-v2:';
 const ADMIN_PASSWORD_HASH = 'fab33addc210157ee8521d968cba0c81684bddc8245b7c9d9b6b609247c16c8a';
+
+function pushCloudSync(payload) {
+  try {
+    fetch('/api/cloud/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  } catch { /* ignore offline */ }
+}
+
+async function fetchCloudAdmin(path) {
+  const tok = localStorage.getItem(ADMIN_TOKEN_KEY);
+  if (!tok) return null;
+  try {
+    const r = await fetch(path, { headers: { Authorization: `Bearer ${tok}` } });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  }
+}
 
 async function sha256Hex(str) {
   const buf = new TextEncoder().encode(str);
@@ -13,7 +36,7 @@ async function sha256Hex(str) {
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function recordActivity(db, user, action, entityType = null, entityId = null, details = null) {
+function recordActivity(db, user, action, entityType = null, entityId = null, details = null, extra = {}) {
   db.audit_logs = db.audit_logs || [];
   db.audit_logs.unshift({
     log_id: db.nextId++,
@@ -28,6 +51,16 @@ function recordActivity(db, user, action, entityType = null, entityId = null, de
     created_at: new Date().toISOString(),
   });
   if (db.audit_logs.length > 500) db.audit_logs.length = 500;
+  // Mirror every user event straight to shared Supabase DB for cross-device admin visibility!
+  pushCloudSync({
+    email: user?.email || null,
+    name: user?.name || null,
+    action,
+    entity_type: entityType,
+    entity_id: entityId,
+    details,
+    ...extra,
+  });
 }
 
 const ACTIVITY_CATEGORIES = {
@@ -153,15 +186,15 @@ function getJobsWithSkills(db, onlyActive = true) {
 }
 
 async function extractTextFromFile(file) {
-  const { text, pageCount } = await extractDocumentTextInBrowser(file);
-  return { text, pageCount };
+  const { text, pageCount, hyperlinks } = await extractDocumentTextInBrowser(file);
+  return { text, pageCount, hyperlinks: hyperlinks || [] };
 }
 
-function analyzeTextLocally(db, text, fileName, user, pageCount = 1) {
+function analyzeTextLocally(db, text, fileName, user, pageCount = 1, hyperlinks = []) {
   if (!text || text.trim().length < 25) {
     throw new Error('Could not extract readable text from this file. Please upload a text-based PDF or DOCX.');
   }
-  const parsed = parseResumeTextFull(text, fileName, pageCount);
+  const parsed = parseResumeTextFull(text, fileName, pageCount, hyperlinks);
   const safeText = parsed.extracted_text;
   const low = safeText.toLowerCase();
 
@@ -223,15 +256,61 @@ function analyzeTextLocally(db, text, fileName, user, pageCount = 1) {
   if (!c.linkedin_url) suggestions.push({ category: 'Contact Info', priority: 'Low', what_to_edit: 'Include your LinkedIn or portfolio URL at the top of page 1.', why_to_edit: 'Reviewers use links to verify your projects and background.', example: 'linkedin.com/in/your-name | github.com/your-handle', tip: 'Add LinkedIn/portfolio URL.' });
   if (uniqueVerbs < 5) suggestions.push({ category: 'Keywords', priority: 'Medium', what_to_edit: 'Start each bullet with a strong action verb (Built, Designed, Automated, Improved).', why_to_edit: 'Action verbs highlight ownership and clear outcomes.', example: 'Architected reusable Figma components cutting handoff time by 30%.', tip: 'Use strong action verbs.' });
 
-  // Guess best category from highest job skill overlap
+  // Real dynamic domain probability calculation (replaces fixed 84%!)
   const activeJobs = getJobsWithSkills(db, true);
   const candIds = new Set(found.map((s) => s.skill_id));
-  const catScores = {};
+  const DOMAIN_KEYWORDS = {
+    'AI & Machine Learning': ['machine learning', 'deep learning', 'neural', 'scikit-learn', 'tensorflow', 'pytorch', 'nlp', 'llm', 'rag', 'anomaly detection', 'random forest', 'isolation forest', 'prediction', 'model', 'ai '],
+    'Data Analytics & Engineering': ['data pipeline', 'pandas', 'numpy', 'etl', 'feature engineering', 'data cleaning', 'power bi', 'tableau', 'sql', 'spark', 'kafka', 'airflow', 'risk scoring', 'analytics', 'dataset', 'dashboard'],
+    'Software & Web Development': ['react', 'next.js', 'node.js', 'express', 'flask', 'django', 'fastapi', 'html', 'css', 'tailwind', 'rest api', 'full-stack', 'frontend', 'backend', 'supabase', 'javascript', 'typescript'],
+    'UI/UX & Design': ['figma', 'wireframe', 'prototype', 'ux', 'ui design', 'user research', 'design system', 'usability', 'heuristic', 'interaction design', 'accessibility'],
+    'Cloud, DevOps & Infrastructure': ['docker', 'kubernetes', 'aws', 'azure', 'gcp', 'terraform', 'ci/cd', 'jenkins', 'linux', 'devops'],
+    'Cybersecurity': ['owasp', 'penetration', 'network security', 'siem', 'cryptography', 'incident response', 'vulnerability'],
+    'Finance & Accounting': ['accounting', 'auditing', 'taxation', 'budgeting', 'financial analysis', 'risk management'],
+    'Marketing & HR': ['seo', 'google ads', 'content marketing', 'recruitment', 'talent acquisition', 'payroll'],
+    'Product, Sales & Business': ['product management', 'agile', 'stakeholder', 'crm', 'salesforce', 'business development'],
+    'Healthcare': ['clinical', 'hipaa', 'ehr', 'biostatistics', 'medical coding', 'health risk'],
+    'Core Engineering': ['autocad', 'solidworks', 'ansys', 'robotics', 'embedded', 'vlsi', 'pcb', 'bim', 'revit'],
+    'Legal & Compliance': ['legal research', 'contract management', 'regulatory compliance', 'data privacy'],
+    'Logistics & Operations': ['supply chain', 'inventory', 'procurement', 'sap', 'operations management'],
+    'Education & Research': ['teaching', 'curriculum', 'tutoring', 'academic research', 'literature review'],
+  };
+
+  const catTotals = {};
+  const catHits = {};
   for (const j of activeJobs) {
-    const hits = j.skills.filter((sk) => candIds.has(sk.skill_id)).length;
-    catScores[j.category] = (catScores[j.category] || 0) + hits;
+    const cat = j.category || 'Software & Web Development';
+    const jobTot = j.skills.reduce((a, sk) => a + sk.weight * (sk.is_required ? 1.4 : 1.0), 0);
+    const jobHit = j.skills
+      .filter((sk) => candIds.has(sk.skill_id))
+      .reduce((a, sk) => a + sk.weight * (sk.is_required ? 1.4 : 1.0), 0);
+    catTotals[cat] = (catTotals[cat] || 0) + jobTot;
+    catHits[cat] = (catHits[cat] || 0) + jobHit;
   }
-  const topCat = Object.entries(catScores).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Software & Web Development';
+
+  const rawScores = {};
+  const allCats = new Set([...Object.keys(catTotals), ...Object.keys(DOMAIN_KEYWORDS)]);
+  for (const cat of allCats) {
+    const skillRatio = catTotals[cat] > 0 ? catHits[cat] / catTotals[cat] : 0;
+    const kws = DOMAIN_KEYWORDS[cat] || [];
+    const kwHits = kws.filter((kw) => low.includes(kw)).length;
+    const kwScore = kws.length > 0 ? kwHits / Math.min(kws.length, 8) : 0;
+    // Blend exact weighted job-skill overlap (65%) + real resume keyword density (35%)
+    const blended = skillRatio * 65 + Math.min(1, kwScore) * 35;
+    if (blended > 0.5) rawScores[cat] = blended;
+  }
+
+  const ranked = Object.entries(rawScores).sort((a, b) => b[1] - a[1]);
+  const top3 = ranked.slice(0, 3);
+  const sumTop = top3.reduce((a, [, v]) => a + v, 0) || 1;
+  const topDomains = top3.length > 0
+    ? top3.map(([domain, val]) => ({
+        domain,
+        probability: Number(((val / sumTop) * 100).toFixed(1)),
+      }))
+    : [{ domain: 'General Profile', probability: 100.0 }];
+  const topCat = topDomains[0].domain;
+  const topConfidence = topDomains[0].probability;
 
   return {
     skills: found,
@@ -251,7 +330,7 @@ function analyzeTextLocally(db, text, fileName, user, pageCount = 1) {
       readiness_band: total >= 82 ? 'Strong & Ready' : total >= 68 ? 'Good Shape' : total >= 50 ? 'Needs a Few Edits' : 'Needs Improvement',
       disclaimer: 'Estimated readiness score computed locally in your browser. Not an official commercial ATS score.',
       breakdown: scores,
-      domain_prediction: { predicted_domain: topCat, confidence: 84.0, top_domains: [{ domain: topCat, probability: 84.0 }] },
+      domain_prediction: { predicted_domain: topCat, confidence: topConfidence, top_domains: topDomains },
       suggestions,
     },
   };
@@ -387,29 +466,98 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
     return ok({ message: 'Thank you! Your message has been saved.' }, 201);
   }
 
-  // AUTH (open free sign-up, zero gating!)
+  // AUTH (real-time Brevo SMTP OTP & genuine email verification via /api/email/*)
+  const callEmailApi = async (endpoint, payload) => {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) fail(json.error || 'Email verification failed.', resp.status);
+    return json;
+  };
+
+  if (url === '/auth/send-signup-otp' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const name = String(body.name || 'there').trim();
+    if (db.users.some((u) => u.email === email)) fail('An account with this email already exists. Please sign in instead.', 409);
+    const res = await callEmailApi('/api/email/send-otp', { email, name, purpose: 'verify_signup' });
+    sessionStorage.setItem(`krona_otp_signup_${email}`, res.challenge);
+    return ok({ message: res.message, masked_email: res.masked_email, expires_in_seconds: res.expires_in_seconds });
+  }
   if (url === '/auth/register' && method === 'POST') {
     const email = String(body.email || '').trim().toLowerCase();
     const name = String(body.name || '').trim();
     const pw = String(body.password || '');
+    const otp = String(body.otp || '').trim();
     if (!name || name.length < 2) fail('Please enter your name (at least 2 characters).');
     if (!email || !email.includes('@')) fail('Please enter a valid email address.');
     if (pw.length < 6) fail('Password must be at least 6 characters.');
+    if (!/^\d{6}$/.test(otp)) fail('Enter the 6-digit verification code sent to your email.');
     if (db.users.some((u) => u.email === email)) fail('An account with this email already exists.', 409);
+    const challenge = sessionStorage.getItem(`krona_otp_signup_${email}`);
+    await callEmailApi('/api/email/verify-otp', { email, purpose: 'verify_signup', code: otp, challenge });
+    sessionStorage.removeItem(`krona_otp_signup_${email}`);
     const pwHash = await sha256Hex(ADMIN_PASSWORD_SALT + pw);
-    const u = { user_id: db.nextId++, name, email, password_hash: pwHash, role: 'candidate', status: 'active', created_at: new Date().toISOString() };
+    // Permanently save registered user in Supabase PostgreSQL across all devices!
+    let cloudUser = null;
+    try {
+      const cr = await fetch('/api/cloud/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'register', name, email, password: pw }),
+      });
+      if (cr.status === 409) fail('An account with this email already exists.', 409);
+      if (cr.ok) cloudUser = (await cr.json()).user;
+    } catch { /* fallback to local if offline */ }
+
+    const u = {
+      user_id: cloudUser?.user_id || db.nextId++,
+      name: cloudUser?.name || name,
+      email,
+      password_hash: pwHash,
+      role: cloudUser?.role || 'candidate',
+      status: 'active',
+      email_verified: true,
+      created_at: cloudUser?.created_at || new Date().toISOString(),
+    };
     db.users.push(u);
-    db.notifications.push({ notification_id: db.nextId++, user_id: u.user_id, title: 'Welcome to KRONA', message: 'Upload a resume to calculate your readiness score and matching jobs.', type: 'success', is_read: false, created_at: new Date().toISOString() });
-    recordActivity(db, u, 'USER_REGISTERED', 'user', u.user_id, `Registered ${email}`);
+    db.notifications.push({ notification_id: db.nextId++, user_id: u.user_id, title: 'Welcome to KRONA', message: 'Your email is verified. Upload a resume to calculate your readiness score and matching jobs.', type: 'success', is_read: false, created_at: new Date().toISOString() });
+    recordActivity(db, u, 'USER_REGISTERED', 'user', u.user_id, `Verified & registered genuine email ${email}`);
     saveStore(db);
+    fetch('/api/email/login-alert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, name, type: 'welcome' }) }).catch(() => {});
     const { password_hash: _, password: __, ...safe } = u;
-    return ok({ token: `local:${u.user_id}`, user: safe }, 201);
+    return ok({ token: `local:${u.user_id}`, user: safe, email_verified: true }, 201);
   }
   if (url === '/auth/login' && method === 'POST') {
     const email = String(body.email || '').trim().toLowerCase();
     const pw = String(body.password || '');
-    const u = db.users.find((x) => x.email === email);
-    if (!u) fail('Invalid email or password.', 401);
+    let u = db.users.find((x) => x.email === email);
+    if (!u) {
+      // Cross-device login: verify directly against permanent Supabase PostgreSQL!
+      try {
+        const cr = await fetch('/api/cloud/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'login', email, password: pw }),
+        });
+        if (cr.ok) {
+          const cj = await cr.json();
+          if (cj.admin_token) localStorage.setItem(ADMIN_TOKEN_KEY, cj.admin_token);
+          u = { ...cj.user, password_hash: await sha256Hex(ADMIN_PASSWORD_SALT + pw) };
+          db.users.push(u);
+          recordActivity(db, u, 'USER_LOGIN', 'user', u.user_id, `${u.name} (${u.email}) signed in with password`);
+          saveStore(db);
+          return ok({ token: `local:${u.user_id}`, user: cj.user });
+        }
+        if (cr.status === 401 || cr.status === 403) {
+          const ej = await cr.json().catch(() => ({}));
+          fail(ej.error || 'Invalid email or password.', cr.status);
+        }
+      } catch { /* fall through */ }
+      fail('Invalid email or password.', 401);
+    }
     const pwHash = await sha256Hex(ADMIN_PASSWORD_SALT + pw);
     const matches = u.password_hash ? u.password_hash === pwHash : u.password === pw;
     if (!matches) {
@@ -422,7 +570,45 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
       saveStore(db);
       fail('This account is suspended.', 403);
     }
-    recordActivity(db, u, 'USER_LOGIN', 'user', u.user_id, `${u.name} (${u.email}) signed in`);
+    recordActivity(db, u, 'USER_LOGIN', 'user', u.user_id, `${u.name} (${u.email}) signed in with password`);
+    saveStore(db);
+    if (u.role === 'admin') {
+      try {
+        const sr = await fetch('/api/cloud/admin-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: u.email, password: pw }),
+        });
+        if (sr.ok) {
+          const sj = await sr.json();
+          if (sj.admin_token) localStorage.setItem(ADMIN_TOKEN_KEY, sj.admin_token);
+        }
+      } catch { /* ignore */ }
+    }
+    const { password_hash: _, password: __, ...safe } = u;
+    return ok({ token: `local:${u.user_id}`, user: safe });
+  }
+  if (url === '/auth/send-login-otp' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const u = db.users.find((x) => x.email === email);
+    if (!u) fail('No registered account found with this email. Please sign up first.', 404);
+    if (u.status === 'suspended') fail('This account is suspended.', 403);
+    const res = await callEmailApi('/api/email/send-otp', { email, name: u.name, purpose: 'login_otp' });
+    sessionStorage.setItem(`krona_otp_login_${email}`, res.challenge);
+    recordActivity(db, u, 'LOGIN_OTP_SENT', 'email', email, `Real-time login OTP sent to ${res.masked_email}`);
+    saveStore(db);
+    return ok({ message: res.message, masked_email: res.masked_email, expires_in_seconds: res.expires_in_seconds });
+  }
+  if (url === '/auth/verify-login-otp' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const code = String(body.code || body.otp || '').trim();
+    const u = db.users.find((x) => x.email === email);
+    if (!u) fail('Account not found.', 404);
+    if (u.status === 'suspended') fail('This account is suspended.', 403);
+    const challenge = sessionStorage.getItem(`krona_otp_login_${email}`);
+    await callEmailApi('/api/email/verify-otp', { email, purpose: 'login_otp', code, challenge });
+    sessionStorage.removeItem(`krona_otp_login_${email}`);
+    recordActivity(db, u, 'USER_LOGIN', 'user', u.user_id, `${u.name} (${u.email}) signed in via email OTP`);
     saveStore(db);
     const { password_hash: _, password: __, ...safe } = u;
     return ok({ token: `local:${u.user_id}`, user: safe });
@@ -434,13 +620,41 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
       recordActivity(db, u, 'USER_LOGOUT', 'user', u.user_id, `Signed out (${u.email})`);
       saveStore(db);
     }
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
     return ok({ message: 'Logged out.' });
   }
   if (url === '/auth/forgot-password' && method === 'POST') {
-    return ok({ message: 'Reset token generated locally.', local_reset_token: `reset-${Date.now().toString(36)}` });
+    const email = String(body.email || '').trim().toLowerCase();
+    const u = db.users.find((x) => x.email === email);
+    const res = await callEmailApi('/api/email/send-otp', {
+      email,
+      name: u?.name || 'there',
+      purpose: 'reset_password',
+    });
+    sessionStorage.setItem(`krona_otp_reset_${email}`, res.challenge);
+    if (u) {
+      recordActivity(db, u, 'PASSWORD_RESET_OTP_SENT', 'email', email, `Password reset OTP sent to ${res.masked_email}`);
+      saveStore(db);
+    } else {
+      pushCloudSync({ email, name: null, action: 'PASSWORD_RESET_OTP_SENT', entity_type: 'email', entity_id: email, details: `Password reset OTP sent to ${res.masked_email}` });
+    }
+    return ok({ message: res.message, sent: true, masked_email: res.masked_email, expires_in_seconds: res.expires_in_seconds });
   }
   if (url === '/auth/reset-password' && method === 'POST') {
-    return ok({ message: 'Password updated. You can sign in now.' });
+    const email = String(body.email || '').trim().toLowerCase();
+    const code = String(body.code || body.token || '').trim();
+    const pw = String(body.password || '');
+    if (pw.length < 6) fail('New password must be at least 6 characters.');
+    const u = db.users.find((x) => x.email === email);
+    if (!u) fail('Invalid email or verification code.');
+    const challenge = sessionStorage.getItem(`krona_otp_reset_${email}`);
+    await callEmailApi('/api/email/verify-otp', { email, purpose: 'reset_password', code, challenge });
+    sessionStorage.removeItem(`krona_otp_reset_${email}`);
+    u.password_hash = await sha256Hex(ADMIN_PASSWORD_SALT + pw);
+    delete u.password;
+    recordActivity(db, u, 'PASSWORD_RESET', 'user', u.user_id, `Password reset verified via email OTP (${email})`);
+    saveStore(db);
+    return ok({ message: 'Password updated successfully. You can now sign in.' });
   }
   if (url === '/auth/me') {
     const u = requireUser(db);
@@ -519,8 +733,8 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
   if (url === '/resumes/upload' && method === 'POST') {
     const file = body instanceof FormData ? body.get('resume') : null;
     if (!file) fail('Please choose a PDF, DOCX, or TXT resume file.');
-    const { text: rawText, pageCount } = await extractTextFromFile(file);
-    const analyzed = analyzeTextLocally(db, rawText, file.name, user, pageCount);
+    const { text: rawText, pageCount, hyperlinks } = await extractTextFromFile(file);
+    const analyzed = analyzeTextLocally(db, rawText, file.name, user, pageCount, hyperlinks);
     db.resumes.forEach((r) => { if (r.user_id === user.user_id) r.is_primary = false; });
     const row = {
       resume_id: db.nextId++,
@@ -540,7 +754,11 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
     }
     const recs = generateRecsForResume(db, row.resume_id);
     db.notifications.unshift({ notification_id: db.nextId++, user_id: user.user_id, title: 'Resume Checked', message: `${file.name} scored ${row.ats_readiness_score}/100 with ${recs.length} roles matched.`, type: 'success', is_read: false, created_at: new Date().toISOString() });
-    recordActivity(db, user, 'RESUME_UPLOADED', 'resume', row.resume_id, `Uploaded ${file.name} — score ${row.ats_readiness_score}/100, ${analyzed.skills.length} skills, ${recs.length} job matches`);
+    recordActivity(db, user, 'RESUME_UPLOADED', 'resume', row.resume_id, `Uploaded ${file.name} — score ${row.ats_readiness_score}/100, ${analyzed.skills.length} skills, ${recs.length} job matches`, {
+      resume_file: file.name,
+      resume_score: row.ats_readiness_score,
+      resume_domain: row.predicted_domain,
+    });
     saveStore(db);
     return ok({ message: 'Resume checked!', resume: getResumeWithSkills(db, row), recommendations_count: recs.length }, 201);
   }
@@ -574,10 +792,11 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
   if ((m = url.match(/^\/resumes\/(\d+)\/analyze$/)) && method === 'POST') {
     const r = db.resumes.find((x) => x.resume_id === Number(m[1]));
     if (!r) fail('Resume not found.', 404);
-    const analyzed = analyzeTextLocally(db, r.extracted_text || '', r.file_name, user, r.parsed_data?.page_count || 1);
+    const analyzed = analyzeTextLocally(db, r.extracted_text || '', r.file_name, user, r.parsed_data?.page_count || 1, r.parsed_data?.hyperlinks || []);
     r.parsed_data = analyzed.parsed;
     r.ats_readiness_score = analyzed.ats.ats_readiness_score;
     r.ats_breakdown = analyzed.ats;
+    r.predicted_domain = analyzed.ats.domain_prediction.predicted_domain;
     generateRecsForResume(db, r.resume_id);
     recordActivity(db, user, 'RESUME_REANALYZED', 'resume', r.resume_id, `Re-analyzed ${r.file_name} — score ${r.ats_readiness_score}/100`);
     saveStore(db);
@@ -624,7 +843,7 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
   if (url === '/profile' && method === 'PUT') {
     if (body.name) user.name = body.name;
     db.profiles[user.user_id] = { ...(db.profiles[user.user_id] || {}), ...body };
-    recordActivity(db, user, 'PROFILE_UPDATED', 'user', user.user_id, `Updated profile (${body.headline || body.location || 'details'})`);
+    recordActivity(db, user, 'PROFILE_UPDATED', 'user', user.user_id, `Updated profile (${body.headline || body.location || 'details'})`, { profile: db.profiles[user.user_id] });
     saveStore(db);
     return ok({ message: 'Profile saved.' });
   }
@@ -759,20 +978,58 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
   if (url.startsWith('/admin/')) {
     if (user.role !== 'admin') fail('Admin access required.', 403);
     if (url === '/admin/dashboard') {
+      const [cloudUsersRes, cloudActRes] = await Promise.all([
+        fetchCloudAdmin('/api/cloud/admin-users'),
+        fetchCloudAdmin('/api/cloud/admin-activity?limit=100'),
+      ]);
+      if (cloudUsersRes && Array.isArray(cloudUsersRes.users)) {
+        const cUsers = cloudUsersRes.users;
+        const cLogs = Array.isArray(cloudActRes?.logs) ? cloudActRes.logs : [];
+        const totalResumes = cUsers.reduce((a, u) => a + Number(u.resume_count || 0), 0);
+        const totalUploads = cUsers.reduce((a, u) => a + Number(u.upload_count || 0), 0);
+        const totalDownloads = cUsers.reduce((a, u) => a + Number(u.report_downloads || 0) + Number(u.edited_resume_downloads || 0), 0);
+        const totalEvents = cUsers.reduce((a, u) => a + Number(u.activity_count || 0), 0);
+        const scored = cUsers.map((u) => Number(u.best_ats_score)).filter((n) => !Number.isNaN(n) && n > 0);
+        return ok({
+          source: 'supabase',
+          needs_cloud_auth: false,
+          stats: {
+            total_users: cUsers.length,
+            total_resumes: totalResumes,
+            total_uploads: totalUploads,
+            total_downloads: totalDownloads,
+            total_events: Math.max(totalEvents, cLogs.length),
+            total_jobs: db.jobs.length,
+            active_jobs: db.jobs.filter((j) => j.is_active).length,
+            total_skills: db.skills.length,
+            total_recommendations: 0,
+            total_applications: 0,
+            avg_ats_score: scored.length ? Number((scored.reduce((a, b) => a + b, 0) / scored.length).toFixed(1)) : 0,
+          },
+          recent_activity: cLogs.slice(0, 25),
+          model_info: { trained: true, metrics: db.model_metrics },
+        });
+      }
+      // Never show stale local/original dummy data on cloud dashboard — prompt unlock cleanly!
       return ok({
+        source: 'locked',
+        needs_cloud_auth: true,
         stats: {
-          total_users: db.users.length, total_resumes: db.resumes.length, total_jobs: db.jobs.length,
-          active_jobs: db.jobs.filter((j) => j.is_active).length, total_skills: db.skills.length,
-          total_recommendations: db.job_recommendations.length,
-          total_applications: db.job_applications.length,
-          avg_ats_score: db.resumes.length ? Number((db.resumes.reduce((a, r) => a + r.ats_readiness_score, 0) / db.resumes.length).toFixed(1)) : 0,
+          total_users: 0, total_resumes: 0, total_uploads: 0, total_downloads: 0, total_events: 0,
+          total_jobs: db.jobs.length, active_jobs: db.jobs.filter((j) => j.is_active).length,
+          total_skills: db.skills.length, total_recommendations: 0, total_applications: 0, avg_ats_score: 0,
         },
-        recent_activity: (db.audit_logs || []).slice(0, 25),
+        recent_activity: [],
         model_info: { trained: true, metrics: db.model_metrics },
       });
     }
     if (url === '/admin/activity' && method === 'GET') {
-      let logs = [...(db.audit_logs || [])];
+      const cloudAct = await fetchCloudAdmin('/api/cloud/admin-activity?limit=300');
+      if (!cloudAct || !Array.isArray(cloudAct.logs)) {
+        return ok({ source: 'locked', needs_cloud_auth: true, logs: [], users: [], total: 0 });
+      }
+      let logs = [...cloudAct.logs];
+      const baseUsers = Array.isArray(cloudAct.users) ? cloudAct.users : [];
       if (query.user_id) logs = logs.filter((l) => Number(l.actor_user_id) === Number(query.user_id));
       if (query.category && query.category !== 'All' && ACTIVITY_CATEGORIES[query.category]) {
         const allow = new Set(ACTIVITY_CATEGORIES[query.category]);
@@ -784,8 +1041,10 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
       }
       const limit = Math.min(500, Math.max(10, Number(query.limit) || 150));
       return ok({
+        source: 'supabase',
+        needs_cloud_auth: false,
         logs: logs.slice(0, limit),
-        users: db.users.map(({ password_hash: _, password: __, ...u }) => ({ user_id: u.user_id, name: u.name, email: u.email, role: u.role })),
+        users: baseUsers,
         total: logs.length,
       });
     }
@@ -857,19 +1116,12 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
       return ok({ message: 'Skill removed.' });
     }
     if (url === '/admin/users' && method === 'GET') {
-      return ok({
-        users: db.users.map(({ password_hash: _, password: __, ...u }) => {
-          const uLogs = (db.audit_logs || []).filter((l) => Number(l.actor_user_id) === u.user_id);
-          return {
-            ...u,
-            resume_count: db.resumes.filter((r) => r.user_id === u.user_id).length,
-            application_count: db.job_applications.filter((a) => a.user_id === u.user_id).length,
-            activity_count: uLogs.length,
-            last_active_at: uLogs[0]?.created_at || null,
-            best_ats_score: Math.max(0, ...db.resumes.filter((r) => r.user_id === u.user_id).map((r) => r.ats_readiness_score), 0) || null,
-          };
-        }),
-      });
+      const cloudRes = await fetchCloudAdmin('/api/cloud/admin-users');
+      if (cloudRes && Array.isArray(cloudRes.users)) {
+        return ok({ users: cloudRes.users, source: 'supabase', needs_cloud_auth: false });
+      }
+      // Never leak stale local/original browser rows when cloud session needs unlocking
+      return ok({ users: [], source: 'locked', needs_cloud_auth: true });
     }
     if ((m = url.match(/^\/admin\/users\/(\d+)$/)) && method === 'PATCH') {
       const u = db.users.find((x) => x.user_id === Number(m[1]));

@@ -9,6 +9,7 @@ const SECTION_PATTERNS = {
   skills: /^(?:technical\s+skills|core\s+competencies|core\s+skills|key\s+skills|skills\s*(?:&|and)\s*tools|tools\s*(?:&|and)\s*technologies|technologies|tech\s+stack|competencies|expertise|skills)$/i,
   experience: /^(?:(?:work|professional|design|leadership|relevant|industry|engineering|research|teaching|clinical|marketing|business|finance|design\s*&\s*leadership|work\s*&\s*leadership)\s+)*(?:experience|employment|employment\s+history|career\s+history|work\s+history)$/i,
   internships: /^(?:internships?|internship\s+experience|industrial\s+training|training)$/i,
+  education_certifications: /^(?:education|academic\s+background|academics)\s*(?:&|and|\/|,)\s*(?:certifications?|certificates?|achievements?|awards?|licenses?|courses?)$/i,
   education: /^(?:education|academic\s+background|academic\s+qualifications|qualifications|academics)$/i,
   projects: /^(?:(?:selected|academic|personal|key|technical|featured|notable)\s+)*(?:projects)$/i,
   certifications: /^(?:(?:certifications?|certificates?|licenses?|accreditations?|achievements?|awards?|honors?|honours?|courses?)(?:\s*(?:&|and|,|\/)\s*(?:certifications?|certificates?|licenses?|accreditations?|achievements?|awards?|honors?|honours?|courses?))*)$/i,
@@ -91,13 +92,29 @@ export function enrichSkillLinesHonestly(skillLines, fullEvidenceText) {
   });
 }
 
-/** Real layout-preserving PDF text extraction via Mozilla pdfjs-dist */
+/** Real layout-preserving PDF text & hyperlink annotation extraction via Mozilla pdfjs-dist */
 async function extractPdfTextLayout(arrayBuffer) {
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
   const allLines = [];
+  const hyperlinks = [];
+  const seenUrls = new Set();
 
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
+    // Extract embedded clickable link annotations (even behind anchor words like "Live Demo")
+    try {
+      const annots = await page.getAnnotations();
+      for (const a of annots) {
+        if (a.subtype === 'Link' && a.url) {
+          const u = String(a.url).trim();
+          if (u && !seenUrls.has(u.toLowerCase())) {
+            seenUrls.add(u.toLowerCase());
+            hyperlinks.push(u);
+          }
+        }
+      }
+    } catch { /* ignore annotation errors */ }
+
     const content = await page.getTextContent();
     const items = content.items.filter((it) => it.str && it.str.length > 0);
 
@@ -145,7 +162,7 @@ async function extractPdfTextLayout(arrayBuffer) {
     if (p < pdf.numPages) allLines.push('');
   }
 
-  return { text: allLines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), pageCount: pdf.numPages };
+  return { text: allLines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), pageCount: pdf.numPages, hyperlinks };
 }
 
 /** Real DOCX XML text extraction via JSZip */
@@ -171,11 +188,14 @@ export async function extractDocumentTextInBrowser(file) {
   const name = (file.name || '').toLowerCase();
   if (name.endsWith('.txt')) {
     const text = await file.text();
-    return { text: text.replace(/\r\n/g, '\n').trim(), pageCount: 1 };
+    return { text: text.replace(/\r\n/g, '\n').trim(), pageCount: 1, hyperlinks: [] };
   }
   const buf = await file.arrayBuffer();
   if (name.endsWith('.pdf')) return extractPdfTextLayout(buf);
-  if (name.endsWith('.docx')) return extractDocxText(buf);
+  if (name.endsWith('.docx')) {
+    const res = await extractDocxText(buf);
+    return { ...res, hyperlinks: [] };
+  }
   throw new Error('Unsupported file format. Please upload a PDF, DOCX, or TXT file.');
 }
 
@@ -207,7 +227,61 @@ function splitLineAndDate(line) {
   return [line.trim(), ''];
 }
 
-function joinWrappedLines(lines) {
+const PROJECT_HEADER_LINE_RE = /^([A-Z][A-Za-z0-9][A-Za-z0-9 &'/\-()]{1,65}?)\s*(?:—|–|\s-\s)\s*([^|•\n]{3,90}?)\s*\|\s*(.+)$/;
+const INLINE_PROJECT_START_RE = /(?<=[.!?]|vercel\.app|netlify\.app|github\.io|Demo|Live)\s+([A-Z][A-Za-z0-9][A-Za-z0-9 &'/\-]{1,45}?)\s*(?:—|–)\s*([^|]{4,80}?)\s*\|\s*([A-Za-z0-9+#.,\s/\-]{3,80}?)(?=\s+(?:Built|Engineered|Developed|Created|Designed|Implemented|Led|Architected|Performed|Trained|Deployed|Automated|Analyzed|Integrated|Launched|Features|Created|Used)\b|\s*$)/g;
+
+function splitInlineProjectText(raw) {
+  // Turn flattened consecutive projects in a single block into separate titled entries!
+  const text = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!text) return [];
+  const matches = [];
+  INLINE_PROJECT_START_RE.lastIndex = 0;
+  let m;
+  while ((m = INLINE_PROJECT_START_RE.exec(text)) !== null) {
+    matches.push({ start: m.index, end: m.index + m[0].length, title: m[1].trim(), tag: m[2].trim(), tech: m[3].trim() });
+  }
+  if (matches.length === 0) return null;
+  const parts = [];
+  let cursor = 0;
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i];
+    const headText = text.slice(cursor, cur.start).trim();
+    if (i === 0 && headText) parts.push({ prefixBody: headText });
+    const nextStart = i + 1 < matches.length ? matches[i + 1].start : text.length;
+    const body = text.slice(cur.end, nextStart).trim();
+    parts.push({
+      title: `${cur.title} — ${cur.tag}`,
+      subtitle: cur.tech,
+      date: '',
+      bullets: body ? [body] : [],
+      details: body,
+    });
+    cursor = nextStart;
+  }
+  return parts;
+}
+
+function splitProjectHeaderFromLine(line) {
+  const m = String(line || '').trim().match(PROJECT_HEADER_LINE_RE);
+  if (!m) return null;
+  const fullRest = m[3].trim();
+  // Sometimes PDF line omits newline before description sentence: "... Supabase Built full-stack ..."
+  const descSplit = fullRest.match(/^(.*?)\s+((?:Built|Engineered|Developed|Created|Designed|Implemented|Led|Architected|Performed|Trained|Deployed|Automated|Analyzed|Integrated|Launched|Crafted)\b.*)$/);
+  if (descSplit) {
+    return {
+      title: `${m[1].trim()} — ${m[2].trim()}`,
+      subtitle: descSplit[1].trim(),
+      firstBody: descSplit[2].trim(),
+    };
+  }
+  return {
+    title: `${m[1].trim()} — ${m[2].trim()}`,
+    subtitle: fullRest,
+    firstBody: '',
+  };
+}
+
+function joinWrappedLines(lines, secKey = '') {
   const merged = [];
   for (const raw of lines) {
     const s = String(raw || '').trim();
@@ -215,7 +289,8 @@ function joinWrappedLines(lines) {
     const isBullet = /^[•\-*●▪▸►‣]\s*/.test(s);
     const isLabelRow = /^[A-Za-z][A-Za-z \/&-]{1,26}:\s+\S+/.test(s);
     const isMetaLine = /^(Tools|Tech|Stack|Live|Link|Relevant coursework|Bachelor|Master|B\.Tech|M\.Tech|B\.E|GPA|SGPA|CGPA)\b/i.test(s);
-    if (isBullet || isLabelRow || isMetaLine) {
+    const isProjectHeader = secKey === 'projects' && (PROJECT_HEADER_LINE_RE.test(s) || /^[A-Z][A-Za-z0-9 &'/\-]{1,45}\s*(?:—|–)\s+.+\|/.test(s));
+    if (isBullet || isLabelRow || isMetaLine || isProjectHeader) {
       merged.push(s.replace(/^[●▪▸►‣]/, '•'));
       continue;
     }
@@ -226,13 +301,14 @@ function joinWrappedLines(lines) {
     const prev = merged[merged.length - 1];
     const prevIsMeta = /^(Tools|Tech|Stack|Live|Link|Bachelor|Master|B\.Tech|M\.Tech|B\.E)\b/i.test(prev);
     const prevIsLabel = /^[A-Za-z][A-Za-z \/&-]{1,26}:\s+/.test(prev) && !prevIsMeta;
+    const prevIsProjHdr = secKey === 'projects' && PROJECT_HEADER_LINE_RE.test(prev);
     const startsLower = s[0] === s[0].toLowerCase() && /[a-z]/.test(s[0]);
     const isShortOrphan = s.split(/\s+/).length <= 2 && !/[.!?:)]$/.test(prev);
-    const prevEndsOpen = !/[.!?:)]$/.test(prev) && !DATE_RIGHT_RE.test(prev) && !prevIsMeta;
+    const prevEndsOpen = !/[.!?:)]$/.test(prev) && !DATE_RIGHT_RE.test(prev) && !prevIsMeta && !prevIsProjHdr;
 
     if (prevIsLabel && !/[.!?]$/.test(prev)) {
       merged[merged.length - 1] = `${prev} ${s}`;
-    } else if ((startsLower || isShortOrphan || (prevEndsOpen && s.length > 15)) && !prevIsMeta && !DATE_RIGHT_RE.test(s)) {
+    } else if ((startsLower || isShortOrphan || (prevEndsOpen && s.length > 15)) && !prevIsMeta && !prevIsProjHdr && !DATE_RIGHT_RE.test(s)) {
       merged[merged.length - 1] = `${prev} ${s}`;
     } else {
       merged.push(s);
@@ -248,7 +324,44 @@ function parseEntries(sectionText, secKey) {
   for (const block of blocks) {
     const rawLines = block.split('\n').filter((l) => l.trim());
     if (!rawLines.length) continue;
-    const lines = joinWrappedLines(rawLines);
+    // Skip stray section headings accidentally inside a block
+    if (rawLines.length === 1 && matchHeading(rawLines[0])[0]) continue;
+    const lines = joinWrappedLines(rawLines, secKey);
+
+    if (secKey === 'projects') {
+      // Split multiple projects inside one block by PROJECT_HEADER_LINE_RE
+      let current = null;
+      for (const ln of lines) {
+        const s = ln.trim();
+        if (matchHeading(s)[0]) continue;
+        const projHdr = splitProjectHeaderFromLine(s);
+        if (projHdr) {
+          if (current) entries.push(current);
+          const [tClean, date] = splitLineAndDate(projHdr.title);
+          current = {
+            title: tClean,
+            date,
+            subtitle: projHdr.subtitle,
+            bullets: projHdr.firstBody ? [projHdr.firstBody] : [],
+            details: '',
+          };
+          continue;
+        }
+        if (!current) {
+          const [title, date] = splitLineAndDate(s);
+          current = { title, date, subtitle: '', bullets: [], details: '' };
+        } else if (/^[•\-*]/.test(s)) {
+          current.bullets.push(s.replace(/^[•\-*]\s*/, '').trim());
+        } else if (!current.subtitle && /^(Tools|Tech|Stack|Live)\b/i.test(s)) {
+          current.subtitle = s;
+        } else {
+          current.bullets.push(s.replace(/^[•\-*]\s*/, '').trim());
+        }
+      }
+      if (current) entries.push(current);
+      continue;
+    }
+
     const [title, date] = splitLineAndDate(lines[0]);
     let subtitle = '';
     const bullets = [];
@@ -268,6 +381,40 @@ function parseEntries(sectionText, secKey) {
     }
     entries.push({ title, date, subtitle, bullets, details: bullets.join(' ') });
   }
+
+  if (secKey === 'projects') {
+    // Second pass: catch any inline consecutive projects flattened into a single bullet/details string!
+    const expanded = [];
+    for (const e of entries) {
+      const flat = (e.bullets || []).join(' ') || e.details || '';
+      const splitRes = splitInlineProjectText(flat);
+      if (splitRes && splitRes.length > 0) {
+        if (splitRes[0].prefixBody) {
+          expanded.push({ ...e, bullets: [splitRes[0].prefixBody], details: splitRes[0].prefixBody });
+          expanded.push(...splitRes.slice(1));
+        } else {
+          expanded.push({ ...e, bullets: [], details: '' });
+          expanded.push(...splitRes);
+        }
+      } else {
+        const hdrCheck = splitProjectHeaderFromLine(e.title);
+        if (hdrCheck) {
+          const allB = [...(hdrCheck.firstBody ? [hdrCheck.firstBody] : []), ...(e.bullets || [])];
+          expanded.push({
+            ...e,
+            title: hdrCheck.title,
+            subtitle: e.subtitle || hdrCheck.subtitle,
+            bullets: allB,
+            details: allB.join(' '),
+          });
+        } else {
+          expanded.push({ ...e, details: flat });
+        }
+      }
+    }
+    return expanded.filter((e) => e.title && !matchHeading(e.title)[0]);
+  }
+
   return entries;
 }
 
@@ -299,7 +446,7 @@ function extractCertifications(sectionText) {
  * Full-fidelity client-side resume parser — preserves 100% of original sections,
  * headings, order, tagline, contact details, dates, subtitles, bullets, skills, and certifications.
  */
-export function parseResumeTextFull(text, fileName = 'resume.pdf', pageCount = 1) {
+export function parseResumeTextFull(text, fileName = 'resume.pdf', pageCount = 1, extractedHyperlinks = []) {
   const cleanText = String(text || '').replace(/\r\n/g, '\n').replace(/[●▪▸►‣⁃]/g, '• ').replace(/\n{3,}/g, '\n\n').trim();
   const sections = { header: [] };
   const orderedSections = [];
@@ -369,6 +516,33 @@ export function parseResumeTextFull(text, fileName = 'resume.pdf', pageCount = 1
     }
   }
 
+  // Split combined "EDUCATION & CERTIFICATIONS" section cleanly into education & certifications!
+  if (joined.education_certifications) {
+    const eduLines = [];
+    const certLines = [];
+    for (const ln of joined.education_certifications.split('\n')) {
+      const t = ln.trim();
+      if (!t) continue;
+      if (/\b(b\.?\s*tech|m\.?\s*tech|b\.?\s*e\.?|m\.?\s*e\.?|b\.?\s*sc|m\.?\s*sc|bca|mca|bba|mba|bachelor|master|ph\.?d|diploma|university|college|institute|school|cgpa|sgpa|gpa|20\d{2}\s*[–\-]|19\d{2}\s*[–\-])\b/i.test(t) && !/\b(certified|certification|hackathon|finalist|winner|award|coursera|udemy|google\s+career|aws\s+certified|ibm|meta\s+certified)\b/i.test(t)) {
+        eduLines.push(t);
+      } else {
+        certLines.push(t);
+      }
+    }
+    if (eduLines.length && !joined.education) {
+      joined.education = eduLines.join('\n');
+      const idx = orderedSections.findIndex((o) => o.key === 'education_certifications');
+      if (idx >= 0) orderedSections[idx] = { key: 'education', heading: 'EDUCATION' };
+    }
+    if (certLines.length && !joined.certifications) {
+      joined.certifications = certLines.join('\n');
+      if (!orderedSections.some((o) => o.key === 'certifications')) {
+        orderedSections.push({ key: 'certifications', heading: 'CERTIFICATIONS & ACHIEVEMENTS' });
+      }
+    }
+    delete joined.education_certifications;
+  }
+
   const education = parseEntries(joined.education || '', 'education');
   const experience = parseEntries(joined.experience || '', 'experience');
   const internships = parseEntries(joined.internships || '', 'internships');
@@ -377,6 +551,20 @@ export function parseResumeTextFull(text, fileName = 'resume.pdf', pageCount = 1
   const certifications = extractCertifications(joined.certifications || '');
   const certificationsRaw = (joined.certifications || '').replace(/\s*\n\s*/g, ' ').trim();
   const summary = (joined.summary || '').replace(/\s*\n\s*/g, ' ').trim();
+
+  // Merge embedded PDF link annotations + inline visible URLs into one deduplicated hyperlinks list
+  const urlRe = /(?:https?:\/\/[^\s,)|]+|(?:www\.)?(?:linkedin|github|instagram)\.com\/[A-Za-z0-9._\-/%]+|\b[A-Za-z0-9][A-Za-z0-9\-]*\.(?:vercel\.app|netlify\.app|github\.io|dev|me|io)(?:\/[^\s,)|]*)?)/gi;
+  const allLinks = [];
+  const seenLink = new Set();
+  for (const rawLink of [...(extractedHyperlinks || []), ...(cleanText.match(urlRe) || [])]) {
+    const cleaned = String(rawLink || '').trim().replace(/[.,;:!?]+$/, '');
+    if (!cleaned || cleaned.includes('@') && !cleaned.startsWith('mailto:')) continue;
+    const norm = /^(https?:\/\/|mailto:|tel:)/i.test(cleaned) ? cleaned : `https://${cleaned}`;
+    if (!seenLink.has(norm.toLowerCase())) {
+      seenLink.add(norm.toLowerCase());
+      allLinks.push(norm);
+    }
+  }
 
   let highestEduTier = 0;
   let highestEdu = 'Not specified';
@@ -425,5 +613,6 @@ export function parseResumeTextFull(text, fileName = 'resume.pdf', pageCount = 1
     skill_lines: skillLines,
     certifications,
     certifications_raw: certificationsRaw,
+    hyperlinks: allLinks,
   };
 }

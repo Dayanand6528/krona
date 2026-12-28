@@ -28,7 +28,7 @@ export function AboutPage() {
       <div className="grid md:grid-cols-3 gap-6">
         {[
           { icon: Layers, bg: '#FFFCF4', title: 'Friendly Web App', desc: 'Clean, smooth pages designed for easy reading on laptops, tablets, and phones.' },
-          { icon: Server, bg: '#E3EFEC', title: 'Private Local Backend', desc: 'Node.js and SQLite store your profile, saved jobs, and resumes securely on your own machine.' },
+          { icon: Server, bg: '#E3EFEC', title: 'Private Local Backend', desc: 'Node.js and SQLite store your profile and resume history securely on your own machine.' },
           { icon: Sliders, bg: '#F5EED6', title: 'Local Scoring Engine', desc: 'Python reads PDF and DOCX documents and evaluates them using transparent rules and trained local models.' },
         ].map((card) => (
           <div key={card.title} className="card p-6" style={{ backgroundColor: card.bg }}>
@@ -42,7 +42,7 @@ export function AboutPage() {
       </div>
 
       <div className="card-sand p-6 text-sm text-[#371E3B]">
-        <strong>Open registration:</strong> Everyone can create a free account directly from the Sign Up page with instant access to resume checking, PDF export, and job matching.
+        <strong>Open registration:</strong> Everyone can create a free account directly from the Sign Up page with instant access to resume checking, enhancement advice, ATS scoring, and PDF export.
       </div>
     </div>
   );
@@ -54,8 +54,8 @@ export function HowItWorksPage() {
     { num: '2', icon: FileCheck2, bg: '#E3EFEC', title: 'Read Key Details', desc: 'We automatically pull out your contact info, summary, skills, work history, education, projects, and certificates.' },
     { num: '3', icon: Database, bg: '#E1EEF3', title: 'Match Skill Names', desc: 'Shortcuts like JS, ML, ReactJS, or Postgres are recognized and grouped cleanly so nothing is missed.' },
     { num: '4', icon: Sliders, bg: '#EAE8F2', title: 'Check Readiness Score', desc: 'You receive a friendly 0–100 score with practical suggestions to make your resume stronger.' },
-    { num: '5', icon: Target, bg: '#F5EED6', title: 'Compare With Open Roles', desc: 'Every active job is ranked by skill overlap while separately checking experience and degree needs.' },
-    { num: '6', icon: Briefcase, bg: '#E3EFEC', title: 'Learn & Apply', desc: 'Save favorite roles, track your applications, and focus on the missing skills that unlock the most jobs.' },
+    { num: '5', icon: Target, bg: '#F5EED6', title: 'Benchmark Against Role Skills', desc: 'Compare your skills against real role profiles to uncover high-impact ATS keywords and gaps.' },
+    { num: '6', icon: Briefcase, bg: '#E3EFEC', title: 'Enhance & Download PDF', desc: 'Follow clear editing advice and export a clean single-page black & white resume PDF plus a full readiness report.' },
   ];
 
   return (
@@ -89,17 +89,17 @@ export function HowItWorksPage() {
 export function FeaturesPage() {
   const groups = [
     {
-      title: 'For Job Seekers',
+      title: 'For Resume Builders',
       bg: '#FFFCF4',
       icon: CheckCircle2,
       items: [
-        'Simple home dashboard with your score and next steps',
+        'Simple dashboard with your ATS score and editing checklist',
         'Easy drag-and-drop resume upload for PDF and DOCX',
         'Edit and fix any parsed resume details anytime',
-        'Clear 7-part score breakdown with helpful tips',
-        'Fast job search with filters for remote, type, and experience',
-        'Clear explanation of why each job is a good fit',
-        'Bookmark jobs and keep track of your applications',
+        'Clear 7-part ATS readiness breakdown with examples',
+        'Download a balanced single-page B&W enhanced resume PDF',
+        'Download a complete visual Resume Readiness Report PDF',
+        'Keep original hyperlinks intact across projects and profile',
       ],
     },
     {

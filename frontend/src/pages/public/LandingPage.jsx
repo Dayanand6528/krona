@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Upload, FileCheck2, Target, ShieldCheck, Layers, BarChart3, CheckCircle2 } from 'lucide-react';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { BOLIVIAN_BANDS, EditorialTag, OrbitalMotif } from '../../components/KronaBrand';
 
 export default function LandingPage() {
+  const { user } = useAuth();
+  const dashboardPath = user?.role === 'admin' ? '/admin' : '/dashboard';
   const [stats, setStats] = useState(null);
   const [model, setModel] = useState(null);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
@@ -33,27 +36,40 @@ export default function LandingPage() {
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
           <div className="grid lg:grid-cols-12 gap-12 items-center">
             <div className="lg:col-span-6 space-y-6">
-              <EditorialTag label="Simple, transparent career matching" />
+              <EditorialTag label="Resume enhancement & ATS scoring" />
 
               <h1 className="font-display text-4xl sm:text-5xl lg:text-[56px] font-bold tracking-tight text-[#371E3B] leading-[1.08]">
                 Understand your resume.
                 <span className="block text-[#6D9DB1] mt-1">
-                  Find jobs that fit you.
+                  Boost your ATS score.
                 </span>
               </h1>
 
               <p className="text-base sm:text-lg text-[#534A72] leading-relaxed max-w-xl">
-                Upload your PDF or DOCX resume to get a clear, honest readiness score, see which skills
-                employers are looking for, and discover roles matched to your strengths—all kept private on your computer.
+                Upload your PDF or DOCX resume to get an honest, explainable ATS readiness score, clear line-by-line editing advice,
+                missing skill insights, and a polished single-page black &amp; white resume PDF.
               </p>
 
               <div className="flex flex-wrap gap-3.5 pt-1">
-                <Link to="/register" className="btn-primary !px-6 !py-3.5 !text-sm">
-                  Get Started Free <ArrowRight className="h-4 w-4" />
-                </Link>
-                <Link to="/login" className="btn-secondary !px-6 !py-3.5 !text-sm">
-                  Sign In
-                </Link>
+                {user ? (
+                  <>
+                    <Link to={dashboardPath} className="btn-primary !px-6 !py-3.5 !text-sm">
+                      Open Dashboard <ArrowRight className="h-4 w-4" />
+                    </Link>
+                    <Link to="/upload" className="btn-secondary !px-6 !py-3.5 !text-sm">
+                      Upload Resume
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link to="/register" className="btn-primary !px-6 !py-3.5 !text-sm">
+                      Get Started Free <ArrowRight className="h-4 w-4" />
+                    </Link>
+                    <Link to="/login" className="btn-secondary !px-6 !py-3.5 !text-sm">
+                      Sign In
+                    </Link>
+                  </>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-xs font-medium text-[#534A72]">
@@ -91,7 +107,7 @@ export default function LandingPage() {
               </Link>
               <Link to="/jobs" className="hidden sm:flex items-center gap-2 absolute bottom-6 left-4 rounded-full bg-[#371E3B] text-[#FAF6E9] px-4 py-2 shadow-card text-xs font-semibold hover:bg-[#4C2D51] transition">
                 <span className="h-2 w-2 rounded-full bg-[#97BAB3]" />
-                {stats?.active_jobs ?? 31} open sample roles
+                {stats?.active_jobs ?? 31} role benchmarks
               </Link>
             </div>
           </div>
@@ -103,7 +119,7 @@ export default function LandingPage() {
         <div className="rounded-3xl bg-[#371E3B] text-[#FAF6E9] shadow-card overflow-hidden">
           <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-[#FAF6E9]/10">
             {[
-              { num: stats?.active_jobs ?? '31', label: 'Active Sample Roles', accent: '#97BAB3', to: '/jobs' },
+              { num: stats?.active_jobs ?? '31', label: 'Role Skill Benchmarks', accent: '#97BAB3', to: '/jobs' },
               { num: stats?.total_skills ?? '151', label: 'Tracked Skills', accent: '#6D9DB1', to: '/features' },
               { num: model?.trained ? `${Math.round(model.metrics.ats_regressor.r2_holdout * 100)}%` : '95%', label: 'Score Accuracy Fit', accent: '#F0E3B7', to: '/how-it-works' },
               { num: model?.trained ? `${Math.round(model.metrics.domain_classifier.accuracy_holdout * 100)}%` : '86%', label: 'Role Category Match', accent: '#C5DBD6', to: '/about' },
@@ -136,10 +152,10 @@ export default function LandingPage() {
           {[
             { icon: Upload, bg: '#FFFCF4', chip: '#E1EEF3', to: '/upload', title: 'Easy Resume Upload', desc: 'Drag and drop your PDF or DOCX file. We safely verify the document before reading its text and sections.' },
             { icon: FileCheck2, bg: '#E3EFEC', chip: '#FFFCF4', to: '/analysis', title: 'Honest Readiness Score', desc: 'See a clear 0–100 score broken into seven everyday parts: skills, experience, layout, keywords, education, projects, and contact info.' },
-            { icon: Target, bg: '#F5EED6', chip: '#FFFCF4', to: '/jobs', title: 'Fair Job Matching', desc: 'Jobs are ranked by real skill overlap, and we clearly flag if a role needs more experience or a specific degree.' },
+            { icon: Target, bg: '#F5EED6', chip: '#FFFCF4', to: '/jobs', title: 'Role Keyword Benchmarks', desc: 'Compare your resume skills against real role requirements to spot missing ATS keywords quickly.' },
             { icon: Layers, bg: '#EAE8F2', chip: '#FFFCF4', to: '/skill-gaps', title: 'Smart Skill Recognition', desc: 'Common abbreviations like JS, ML, ReactJS, and Postgres are recognized automatically and matched cleanly.' },
             { icon: BarChart3, bg: '#E1EEF3', chip: '#FFFCF4', to: '/skill-gaps', title: 'Clear Learning Roadmap', desc: 'Discover which missing skills show up most often in the roles you want, and track your learning progress.' },
-            { icon: ShieldCheck, bg: '#FFFCF4', chip: '#F5EED6', to: '/login', title: 'Private Admin Tools', desc: 'Admins can easily add jobs, adjust skill priorities, manage users, and retrain the local scoring model anytime.' },
+            { icon: ShieldCheck, bg: '#FFFCF4', chip: '#F5EED6', to: user ? dashboardPath : '/login', title: 'Private Admin Tools', desc: 'Admins can easily add jobs, adjust skill priorities, manage users, and retrain the local scoring model anytime.' },
           ].map((f) => (
             <Link key={f.title} to={f.to} className="card card-hover p-6 block" style={{ backgroundColor: f.bg }}>
               <div className="w-fit rounded-2xl p-3 mb-4 shadow-soft" style={{ backgroundColor: f.chip }}>
@@ -159,12 +175,18 @@ export default function LandingPage() {
             Ready to see how your resume stacks up?
           </h2>
           <p className="mt-3 text-sm sm:text-base text-[#FAF6E9]/90 max-w-xl mx-auto">
-            Upload your resume in seconds and get a personalized breakdown of your strengths, matching roles, and next skills to learn.
+            Upload your resume in seconds and get your explainable ATS score, editing guidance, and a ready-to-use enhanced PDF.
           </p>
           <div className="mt-7 flex flex-wrap justify-center gap-3">
-            <Link to="/register" className="btn-primary !px-7 !py-3">
-              Create Your Account <ArrowRight className="h-4 w-4" />
-            </Link>
+            {user ? (
+              <Link to={dashboardPath} className="btn-primary !px-7 !py-3">
+                Open Dashboard <ArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <Link to="/register" className="btn-primary !px-7 !py-3">
+                Get Started Free <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
             <Link to="/how-it-works" className="rounded-xl bg-[#FFFCF4]/20 hover:bg-[#FFFCF4]/30 px-6 py-3 text-sm font-semibold text-white transition">
               See How It Works
             </Link>

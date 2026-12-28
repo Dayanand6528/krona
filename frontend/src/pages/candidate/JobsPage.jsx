@@ -51,14 +51,6 @@ export default function JobsPage() {
     } catch (err) { toast(err.message, 'error'); }
   };
 
-  const handleApply = async (job) => {
-    try {
-      await api.post('/applications', { job_id: job.job_id });
-      toast(`Added ${job.title} to your application tracker!`, 'success');
-      setJobs((prev) => prev.map((j) => (j.job_id === job.job_id ? { ...j, application_status: 'Applied' } : j)));
-    } catch (err) { toast(err.message, 'error'); }
-  };
-
   const handleRegenerate = async () => {
     setRefreshing(true);
     try {
@@ -73,12 +65,12 @@ export default function JobsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <EditorialTag label="Matching Jobs" />
-          <h1 className="mt-2 font-display text-3xl font-bold text-[#371E3B]">Jobs matched to your skills</h1>
-          <p className="text-sm text-[#534A72] mt-0.5">Showing {total} open sample roles, ordered by your best fit first.</p>
+          <EditorialTag label="Role Benchmarks" />
+          <h1 className="mt-2 font-display text-3xl font-bold text-[#371E3B]">Resume fit against target roles</h1>
+          <p className="text-sm text-[#534A72] mt-0.5">Compare your resume skills against {total} role profiles to uncover ATS keywords and skill gaps.</p>
         </div>
         <button onClick={handleRegenerate} disabled={refreshing} className="btn-secondary !py-2 !text-xs">
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh Matches
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh Scores
         </button>
       </div>
 
@@ -173,19 +165,12 @@ export default function JobsPage() {
 
                 <div className="mt-5 pt-4 border-t border-[#371E3B]/8 flex items-center gap-2">
                   {job.recommendation_id ? (
-                    <Link to={`/recommendations/${job.recommendation_id}`} className="btn-secondary flex-1 !py-2 !text-xs">
-                      See Details <ArrowRight className="h-3.5 w-3.5" />
+                    <Link to={`/recommendations/${job.recommendation_id}`} className="btn-primary flex-1 !py-2 !text-xs">
+                      View Fit Breakdown <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   ) : (
                     <Link to="/upload" className="btn-secondary flex-1 !py-2 !text-xs">Upload Resume</Link>
                   )}
-                  <button
-                    disabled={Boolean(job.application_status)}
-                    onClick={() => handleApply(job)}
-                    className={`flex-1 !py-2 !text-xs ${job.application_status ? 'btn-emerald opacity-80' : 'btn-primary'}`}
-                  >
-                    {job.application_status ? job.application_status : 'Apply'}
-                  </button>
                 </div>
               </div>
             ))}

@@ -18,4 +18,10 @@ module.exports = {
     ? path.resolve(path.dirname(__dirname), process.env.UPLOADS_DIR)
     : path.join(ROOT_DIR, 'uploads'),
   MAX_UPLOAD_BYTES: Number(process.env.MAX_UPLOAD_MB || 10) * 1024 * 1024,
+  SMTP_HOST: process.env.SMTP_HOST || '',
+  SMTP_PORT: Number(process.env.SMTP_PORT || 587),
+  SMTP_USER: process.env.SMTP_USER || '',
+  SMTP_PASS: process.env.SMTP_PASS || '',
+  SMTP_FROM: process.env.SMTP_FROM || '',
+  OTP_SECRET: process.env.OTP_SECRET || crypto.createHash('sha256').update(ROOT_DIR + '-local-otp-secret').digest('hex'),
 };

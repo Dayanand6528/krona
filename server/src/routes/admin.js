@@ -296,24 +296,79 @@ router.get('/activity', (req, res) => {
   res.json({ logs, users, total: logs.length });
 });
 
-// USERS MANAGEMENT
+// USERS MANAGEMENT (returns full user data + exact resume uploader usage count)
 router.get('/users', (_req, res) => {
   const db = getDb();
-  const rows = db.prepare(`
+  const baseUsers = db.prepare(`
     SELECT u.user_id, u.name, u.email, u.role, u.status, u.created_at,
-           COUNT(DISTINCT r.resume_id) AS resume_count,
-           ROUND(MAX(r.ats_readiness_score), 1) AS best_ats_score,
-           COUNT(DISTINCT a.application_id) AS application_count,
-           COUNT(DISTINCT al.log_id) AS activity_count,
-           MAX(al.created_at) AS last_active_at
+           p.phone, p.location, p.headline, p.summary, p.linkedin_url, p.github_url, p.portfolio_url,
+           p.years_of_experience, p.highest_education_tier
     FROM users u
-    LEFT JOIN resumes r ON r.user_id = u.user_id
-    LEFT JOIN job_applications a ON a.user_id = u.user_id
-    LEFT JOIN audit_logs al ON al.actor_user_id = u.user_id
-    GROUP BY u.user_id
+    LEFT JOIN profiles p ON p.user_id = u.user_id
     ORDER BY u.created_at DESC, u.user_id DESC
   `).all();
-  res.json({ users: rows });
+
+  const users = baseUsers.map((u) => {
+    const resumes = db.prepare(
+      'SELECT resume_id, file_name, ats_readiness_score, predicted_domain, uploaded_at FROM resumes WHERE user_id = ? ORDER BY uploaded_at DESC, resume_id DESC'
+    ).all(u.user_id);
+    const uploadLogs = db.prepare(
+      "SELECT COUNT(*) AS c FROM audit_logs WHERE actor_user_id = ? AND action = 'RESUME_UPLOADED'"
+    ).get(u.user_id).c;
+    const reportDownloads = db.prepare(
+      "SELECT COUNT(*) AS c FROM audit_logs WHERE actor_user_id = ? AND action = 'REPORT_PDF_DOWNLOADED'"
+    ).get(u.user_id).c;
+    const editedDownloads = db.prepare(
+      "SELECT COUNT(*) AS c FROM audit_logs WHERE actor_user_id = ? AND action = 'EDITED_RESUME_PDF_DOWNLOADED'"
+    ).get(u.user_id).c;
+    const savedJobsCount = db.prepare('SELECT COUNT(*) AS c FROM saved_jobs WHERE user_id = ?').get(u.user_id).c;
+    const applicationCount = db.prepare('SELECT COUNT(*) AS c FROM job_applications WHERE user_id = ?').get(u.user_id).c;
+    const actStats = db.prepare('SELECT COUNT(*) AS c, MAX(created_at) AS last_at FROM audit_logs WHERE actor_user_id = ?').get(u.user_id);
+    const scores = resumes.map((r) => Number(r.ats_readiness_score || 0)).filter((n) => !Number.isNaN(n));
+    const latest = resumes[0] || null;
+    const applications = db.prepare(`
+      SELECT a.application_id, a.status, a.applied_at, j.title, j.company
+      FROM job_applications a
+      LEFT JOIN jobs j ON j.job_id = a.job_id
+      WHERE a.user_id = ?
+      ORDER BY a.applied_at DESC
+    `).all(u.user_id);
+
+    return {
+      user_id: u.user_id,
+      name: u.name,
+      email: u.email,
+      role: u.role,
+      status: u.status,
+      created_at: u.created_at,
+      profile: {
+        phone: u.phone || '',
+        location: u.location || '',
+        headline: u.headline || '',
+        summary: u.summary || '',
+        linkedin_url: u.linkedin_url || '',
+        github_url: u.github_url || '',
+        portfolio_url: u.portfolio_url || '',
+        years_of_experience: u.years_of_experience ?? 0,
+        highest_education_tier: u.highest_education_tier ?? 0,
+      },
+      resume_count: resumes.length,
+      upload_count: Math.max(uploadLogs, resumes.length),
+      report_downloads: reportDownloads,
+      edited_resume_downloads: editedDownloads,
+      saved_jobs_count: savedJobsCount,
+      application_count: applicationCount,
+      activity_count: actStats.c || 0,
+      last_active_at: actStats.last_at || null,
+      best_ats_score: scores.length ? Number(Math.max(...scores).toFixed(1)) : null,
+      latest_resume_name: latest?.file_name || null,
+      latest_domain: latest?.predicted_domain || null,
+      resumes,
+      applications,
+    };
+  });
+
+  res.json({ users });
 });
 
 router.patch('/users/:userId', (req, res) => {

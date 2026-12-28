@@ -76,7 +76,7 @@ export default function PublicLayout() {
             ))}
             <div className="pt-2 flex flex-col gap-2">
               {user ? (
-                <Link to="/dashboard" onClick={() => setOpen(false)} className="btn-primary w-full">Open Dashboard</Link>
+                <Link to={user.role === 'admin' ? '/admin' : '/dashboard'} onClick={() => setOpen(false)} className="btn-primary w-full">Open Dashboard</Link>
               ) : (
                 <>
                   <Link to="/login" onClick={() => setOpen(false)} className="btn-secondary w-full">Sign In</Link>
@@ -97,7 +97,7 @@ export default function PublicLayout() {
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 flex flex-col md:flex-row items-center justify-between gap-6">
           <KronaLogo size="sm" light showSubtitle />
           <p className="text-xs text-[#C5DBD6] text-center">
-            Runs privately on your computer. Sample users and job listings are demo data.
+            Private resume analysis, PDF export, and role matching.
           </p>
           <div className="flex items-center gap-6 text-sm font-medium text-[#F0E3B7]">
             <Link to="/about" className="hover:text-[#97BAB3] transition">About</Link>

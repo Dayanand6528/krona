@@ -31,6 +31,7 @@ SECTION_PATTERNS = {
     "skills": r"^(?:technical\s+skills|core\s+competencies|core\s+skills|key\s+skills|skills\s*(?:&|and)\s*tools|tools\s*(?:&|and)\s*technologies|technologies|tech\s+stack|competencies|expertise|skills)$",
     "experience": r"^(?:(?:work|professional|design|leadership|relevant|industry|engineering|research|teaching|clinical|marketing|business|finance|design\s*&\s*leadership|work\s*&\s*leadership)\s+)*(?:experience|employment|employment\s+history|career\s+history|work\s+history)$",
     "internships": r"^(?:internships?|internship\s+experience|industrial\s+training|training)$",
+    "education_certifications": r"^(?:education|academic\s+background|academics)\s*(?:&|and|/|,)\s*(?:certifications?|certificates?|achievements?|awards?|licenses?|courses?)$",
     "education": r"^(?:education|academic\s+background|academic\s+qualifications|qualifications|academics)$",
     "projects": r"^(?:(?:selected|academic|personal|key|technical|featured|notable)\s+)*(?:projects)$",
     "certifications": r"^(?:(?:certifications?|certificates?|licenses?|accreditations?|achievements?|awards?|honors?|honours?|courses?)(?:\s*(?:&|and|,|/)\s*(?:certifications?|certificates?|licenses?|accreditations?|achievements?|awards?|honors?|honours?|courses?))*)$",
@@ -113,14 +114,22 @@ def extract_text_from_pdf(data: bytes) -> Tuple[str, int, Dict[str, Any]]:
         pages_text: List[str] = []
         image_only_pages = 0
         has_links = False
+        hyperlinks: List[str] = []
+        seen_links = set()
         accent_hex = None
 
         for page in doc:
             text = _extract_pdf_lines_with_bullets(page)
             if len(text.strip()) < 20 and len(page.get_images()) > 0:
                 image_only_pages += 1
-            if page.get_links():
+            page_links = page.get_links()
+            if page_links:
                 has_links = True
+                for lnk in page_links:
+                    uri = str(lnk.get("uri") or "").strip()
+                    if uri and uri.lower() not in seen_links:
+                        seen_links.add(uri.lower())
+                        hyperlinks.append(uri)
             # Capture top accent color (if any colored kicker text exists in header)
             if accent_hex is None:
                 try:
@@ -144,6 +153,7 @@ def extract_text_from_pdf(data: bytes) -> Tuple[str, int, Dict[str, Any]]:
             "page_count": len(doc),
             "image_only_pages": image_only_pages,
             "has_hyperlinks": has_links,
+            "hyperlinks": hyperlinks,
             "is_scanned_suspect": len(full_text) < 60 and image_only_pages > 0,
             "accent_color": accent_hex or "#1D4ED8",
         }
@@ -555,12 +565,73 @@ def parse_resume_text(
     sections, ordered_sections = split_sections_ordered(text)
     header = extract_header_structure(sections.get("header", ""), text)
 
+    # Split combined EDUCATION & CERTIFICATIONS section cleanly
+    if "education_certifications" in sections:
+        edu_lines, cert_lines = [], []
+        for ln in sections["education_certifications"].split("\n"):
+            t = ln.strip()
+            if not t:
+                continue
+            if re.search(r"\b(b\.?\s*tech|m\.?\s*tech|b\.?\s*e\.?|m\.?\s*e\.?|b\.?\s*sc|m\.?\s*sc|bca|mca|bba|mba|bachelor|master|ph\.?d|diploma|university|college|institute|school|cgpa|sgpa|gpa|20\d{2}\s*[–\-]|19\d{2}\s*[–\-])\b", t, re.IGNORECASE) and not re.search(r"\b(certified|certification|hackathon|finalist|winner|award|coursera|udemy|google\s+career|aws\s+certified|ibm|meta\s+certified)\b", t, re.IGNORECASE):
+                edu_lines.append(t)
+            else:
+                cert_lines.append(t)
+        if edu_lines and "education" not in sections:
+            sections["education"] = "\n".join(edu_lines)
+            for idx, m in enumerate(ordered_sections):
+                if m["key"] == "education_certifications":
+                    ordered_sections[idx] = {"key": "education", "heading": "EDUCATION"}
+                    break
+        if cert_lines and "certifications" not in sections:
+            sections["certifications"] = "\n".join(cert_lines)
+            if not any(m["key"] == "certifications" for m in ordered_sections):
+                ordered_sections.append({"key": "certifications", "heading": "CERTIFICATIONS & ACHIEVEMENTS"})
+        sections.pop("education_certifications", None)
+
     summary_clean = re.sub(r"\s*\n\s*", " ", sections.get("summary", "")).strip()
     edu_raw = parse_structured_entries(sections.get("education", ""), "education")
     education_entries, highest_edu_tier, highest_edu_label = extract_education_summary(edu_raw, text)
     experience_entries = parse_structured_entries(sections.get("experience", ""), "experience")
     internship_entries = parse_structured_entries(sections.get("internships", ""), "internships")
     project_entries = parse_structured_entries(sections.get("projects", ""), "projects")
+    # Split any inline consecutive projects flattened into one block
+    expanded_projects: List[Dict[str, Any]] = []
+    inline_pat = re.compile(
+        r"(?:[.!?]|vercel\.app|netlify\.app|github\.io|Demo|Live)\s+([A-Z][A-Za-z0-9][A-Za-z0-9 &'/\-]{1,45}?)\s*(?:—|–)\s*([^|]{4,80}?)\s*\|\s*([A-Za-z0-9+#.,\s/\-]{3,80}?)(?=\s+(?:Built|Engineered|Developed|Created|Designed|Implemented|Led|Architected|Performed|Trained|Deployed|Automated|Analyzed|Integrated|Launched|Features|Used)\b|\s*$)"
+    )
+    proj_hdr_line = re.compile(r"^([A-Z][A-Za-z0-9][A-Za-z0-9 &'/\-()]{1,65}?)\s*(?:—|–|\s-\s)\s*([^|•\n]{3,90}?)\s*\|\s*(.+)$")
+    for p in project_entries:
+        # Combine title/subtitle/bullets carefully so every project header splits into its own entry!
+        full_chunks = [p.get("title") or ""]
+        if p.get("subtitle"):
+            full_chunks.append(p["subtitle"])
+        full_chunks.extend(p.get("bullets") or [])
+        if not (p.get("bullets") or []) and p.get("details"):
+            full_chunks.append(p["details"])
+        combined_text = re.sub(r"\s+", " ", " ".join(c for c in full_chunks if c)).strip()
+
+        # Find project headings at start OR right after a sentence / URL / Demo label
+        matches = list(re.finditer(
+            r"(?:^|(?:[.!?]|vercel\.app|netlify\.app|github\.io|Demo|Live)\s+)([A-Z][A-Za-z0-9][A-Za-z0-9 &'/\-]{1,50}?)\s*(?:—|–)\s*([^|]{4,85}?)\s*\|\s*([A-Za-z0-9+#.,\s/\-|]{3,95}?)(?=\s+(?:Built|Engineered|Developed|Created|Designed|Implemented|Led|Architected|Performed|Trained|Deployed|Automated|Analyzed|Integrated|Launched|Features|Used)\b|\s*$)",
+            combined_text,
+        ))
+        if matches:
+            for idx, m in enumerate(matches):
+                end_pos = matches[idx + 1].start(1) if idx + 1 < len(matches) else len(combined_text)
+                body = combined_text[m.end():end_pos].strip()
+                expanded_projects.append({
+                    "title": f"{m.group(1).strip()} — {m.group(2).strip()}",
+                    "subtitle": m.group(3).strip(" |"),
+                    "date": p.get("date", "") if idx == 0 else "",
+                    "bullets": [body] if body else [],
+                    "details": body,
+                })
+        else:
+            hm = proj_hdr_line.match(p.get("title") or "")
+            base_title = f"{hm.group(1).strip()} — {hm.group(2).strip()}" if hm else (p.get("title") or "")
+            base_sub = p.get("subtitle") or (hm.group(3).strip() if hm else "")
+            expanded_projects.append({**p, "title": base_title, "subtitle": base_sub})
+    project_entries = [p for p in expanded_projects if p.get("title") and not _match_heading(p["title"])[0]]
     skill_lines = parse_skill_lines(sections.get("skills", ""))
     certifications = extract_certifications(sections.get("certifications", ""))
     certifications_raw = re.sub(r"\s*\n\s*", " ", sections.get("certifications", "")).strip()
@@ -608,5 +679,6 @@ def parse_resume_text(
         "skill_lines": skill_lines,
         "certifications": certifications,
         "certifications_raw": certifications_raw,
+        "hyperlinks": (doc_meta or {}).get("hyperlinks", []),
         "doc_meta": doc_meta or {},
     }

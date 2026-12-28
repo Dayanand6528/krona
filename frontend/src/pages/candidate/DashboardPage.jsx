@@ -56,21 +56,21 @@ export default function DashboardPage() {
         <ColorSpine thickness="h-1.5" />
         <div className="p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3">
-            <EditorialTag label="Your career home" dark />
+            <EditorialTag label="Resume & ATS Workspace" dark />
             <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight">
               Hello, {user?.name?.split(' ')[0] || 'there'}
             </h1>
             <p className="text-sm text-[#C5DBD6] max-w-xl leading-relaxed">
               {latestResume
-                ? `Your latest resume (${latestResume.file_name}) is ready. Its strongest area is ${latestResume.predicted_domain || 'General'}.`
-                : 'Start by uploading your PDF or DOCX resume. We will score it, pull out your skills, and match you with open jobs.'}
+                ? `Your latest resume (${latestResume.file_name}) is analyzed. Strongest career area: ${latestResume.predicted_domain || 'General'}.`
+                : 'Start by uploading your PDF or DOCX resume to receive an explainable ATS score, editing advice, and a polished black & white resume PDF.'}
             </p>
             <div className="flex flex-wrap gap-3 pt-2">
               <Link to="/upload" className="btn-emerald !py-2.5">
                 <Upload className="h-4 w-4" /> {latestResume ? 'Upload Updated Resume' : 'Upload Resume'}
               </Link>
-              <Link to="/jobs" className="rounded-xl bg-[#FAF6E9]/15 hover:bg-[#FAF6E9]/25 px-4 py-2.5 text-sm font-semibold text-[#FAF6E9] inline-flex items-center gap-2 transition">
-                Browse Matching Jobs <ArrowRight className="h-4 w-4" />
+              <Link to="/analysis" className="rounded-xl bg-[#FAF6E9]/15 hover:bg-[#FAF6E9]/25 px-4 py-2.5 text-sm font-semibold text-[#FAF6E9] inline-flex items-center gap-2 transition">
+                View ATS Report <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
           </div>
@@ -93,8 +93,8 @@ export default function DashboardPage() {
 
       {/* Friendly KPI Summary */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard onClick={() => navigate('/analysis')} icon={TrendingUp} label="Resume Score" value={latestResume ? `${atsScore}` : '—'} hint={latestResume ? 'Click to view full report' : 'Upload a resume first'} accent="cerulean" />
-        <StatCard onClick={() => navigate('/jobs')} icon={Briefcase} label="Matching Jobs" value={recs.length} hint={`${eligibleCount} good fits for you`} accent="sage" />
+        <StatCard onClick={() => navigate('/analysis')} icon={TrendingUp} label="ATS Score" value={latestResume ? `${atsScore}` : '—'} hint={latestResume ? 'Click to view full report' : 'Upload a resume first'} accent="cerulean" />
+        <StatCard onClick={() => navigate('/jobs')} icon={Briefcase} label="Role Benchmarks" value={recs.length} hint={`${eligibleCount} strong keyword fits`} accent="sage" />
         <StatCard onClick={() => navigate('/analysis')} icon={CheckCircle2} label="Skills Matched" value={uniqueMatched.size} hint="Click to inspect skills" accent="amethyst" />
         <StatCard onClick={() => navigate('/skill-gaps')} icon={AlertTriangle} label="Skills to Add" value={uniqueMissing.size} hint="Click to open roadmap" accent="amber" />
       </div>
@@ -111,7 +111,7 @@ export default function DashboardPage() {
             {[
               { step: 'Step 1', title: 'Upload your resume', desc: 'PDF or DOCX files up to 10 MB.', to: '/upload' },
               { step: 'Step 2', title: 'Review your score', desc: 'See clear tips to make it stronger.', to: '/analysis' },
-              { step: 'Step 3', title: 'Pick matching jobs', desc: 'Save favorites and track applications.', to: '/jobs' },
+              { step: 'Step 3', title: 'Enhance & export PDF', desc: 'Review editing tips and download a single-page B&W resume.', to: '/analysis' },
             ].map((item) => (
               <Link key={item.step} to={item.to} className="card-sand card-hover p-5 block">
                 <span className="text-xs font-semibold text-[#716893]">{item.step}</span>
@@ -180,7 +180,7 @@ export default function DashboardPage() {
         <div className="grid lg:grid-cols-12 gap-6">
           <div className="lg:col-span-8 card p-6">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-display text-lg font-bold text-[#371E3B]">Top Recommended Jobs</h2>
+              <h2 className="font-display text-lg font-bold text-[#371E3B]">Top Role Keyword Benchmarks</h2>
               <Link to="/jobs" className="text-xs font-semibold text-[#6D9DB1] hover:text-[#371E3B]">View all ({recs.length}) →</Link>
             </div>
             <div className="divide-y divide-[#371E3B]/8">

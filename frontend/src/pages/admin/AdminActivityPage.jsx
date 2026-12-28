@@ -3,8 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { Activity, RefreshCw, Search, User, Clock } from 'lucide-react';
 import api from '../../services/api';
 import { LoadingState } from '../../components/UI';
+import CloudUnlockBar from '../../components/CloudUnlockBar';
 
-const CATEGORIES = ['All', 'Auth', 'Resumes', 'Jobs', 'Applications', 'Profile', 'Navigation', 'Admin'];
+const CATEGORIES = ['All', 'Auth', 'Resumes', 'Jobs', 'Profile', 'Navigation', 'Admin'];
 
 function badgeTone(action = '') {
   if (action.includes('FAILED') || action.includes('BLOCKED') || action.includes('DELETED')) {
@@ -29,6 +30,8 @@ export default function AdminActivityPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [needsCloudAuth, setNeedsCloudAuth] = useState(false);
+  const [dataSource, setDataSource] = useState('');
   const [logs, setLogs] = useState([]);
   const [users, setUsers] = useState([]);
   const [userId, setUserId] = useState(searchParams.get('user') || '');
@@ -44,6 +47,8 @@ export default function AdminActivityPage() {
       const { data } = await api.get('/admin/activity', { params });
       setLogs(data.logs || []);
       setUsers(data.users || []);
+      setNeedsCloudAuth(Boolean(data.needs_cloud_auth));
+      setDataSource(data.source || '');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -73,7 +78,7 @@ export default function AdminActivityPage() {
             <Activity className="h-5 w-5 text-[#6D9DB1]" /> User Activity & Movements
           </h1>
           <p className="text-sm text-[#716893] mt-0.5">
-            Track every sign-in, page visit, resume upload, PDF download, job view, save, and application across all registered users.
+            {dataSource === 'supabase' ? '100% live synced events across every user and device.' : 'Track every sign-in, page visit, resume upload, PDF download, and role benchmark across all registered users.'}
           </p>
         </div>
         <button
@@ -85,6 +90,8 @@ export default function AdminActivityPage() {
           {refreshing ? 'Refreshing...' : 'Refresh Log'}
         </button>
       </div>
+
+      {needsCloudAuth && <CloudUnlockBar onUnlocked={() => load(true)} />}
 
       {/* Filters */}
       <div className="card p-4 space-y-4">
