@@ -17,7 +17,11 @@ const loginSchema = z.object({
 const registerSchema = z.object({
   name: z.string().min(2, 'Please enter your full name'),
   email: z.string().email('Please enter a valid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string()
+    .min(8, 'Password must be at least 8 characters')
+    .regex(/[A-Z]/, 'Include at least one uppercase letter (A–Z)')
+    .regex(/[a-z]/, 'Include at least one lowercase letter (a–z)')
+    .regex(/[0-9]/, 'Include at least one number (0–9)'),
 });
 
 function useCountdown() {
@@ -343,7 +347,8 @@ export function RegisterPage() {
           </div>
           <div>
             <label className="label">Password</label>
-            <input className="input" type="password" placeholder="At least 6 characters" {...register('password')} />
+            <input className="input" type="password" placeholder="8+ chars, A–Z, a–z, and a number" {...register('password')} />
+            <p className="text-[11px] text-[#716893] mt-1">Minimum 8 characters with uppercase, lowercase, and at least one number.</p>
             {errors.password && <p className="text-xs text-[#C62828] mt-1">{errors.password.message}</p>}
           </div>
           <button type="submit" disabled={busy} className="btn-emerald w-full !py-3 mt-2">
@@ -466,7 +471,7 @@ export function ForgotPasswordPage() {
           </div>
           <div>
             <label className="label">New Password</label>
-            <input className="input" type="password" minLength={6} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 characters" />
+            <input className="input" type="password" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="8+ chars, A–Z, a–z, and a number" />
           </div>
           <button type="submit" disabled={busy} className="btn-primary w-full">
             {busy ? 'Updating password...' : 'Save New Password'}
@@ -520,7 +525,7 @@ export function ResetPasswordPage() {
       subline="Enter your email, the 6-digit code from your inbox, and choose a new password."
     >
       <h1 className="font-display text-2xl font-bold text-[#371E3B] mb-1">Set a new password</h1>
-      <p className="text-sm text-[#534A72] mb-5">Pick a password with at least 6 characters.</p>
+      <p className="text-sm text-[#534A72] mb-5">Pick a strong password (8+ chars, uppercase, lowercase, and a number).</p>
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
           <label className="label">Email Address</label>
@@ -532,7 +537,7 @@ export function ResetPasswordPage() {
         </div>
         <div>
           <label className="label">New Password</label>
-          <input className="input" type="password" minLength={6} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 characters" />
+          <input className="input" type="password" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="8+ chars, A–Z, a–z, and a number" />
         </div>
         <button type="submit" disabled={busy} className="btn-primary w-full">
           {busy ? 'Saving...' : 'Save New Password'}

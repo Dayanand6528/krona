@@ -6,6 +6,12 @@ import {
   signChallenge,
   validateGenuineEmail,
 } from '../_emailHelper.js';
+import {
+  checkRateLimit,
+  formatWaitTime,
+  getClientIp,
+  recordRateLimitFailure,
+} from '../_cloudHelper.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -21,6 +27,19 @@ export default async function handler(req, res) {
     const check = await validateGenuineEmail(body.email);
     if (!check.valid) return res.status(400).json({ error: check.error });
     const email = check.email;
+
+    const ip = getClientIp(req);
+    const rlKey = `otp-send:${purpose}:${email}:${ip}`;
+    const rl = await checkRateLimit(rlKey, 5, 15 * 60, 15 * 60);
+    if (!rl.allowed) {
+      const wait = rl.retry_after_seconds || 900;
+      res.setHeader('Retry-After', String(wait));
+      return res.status(429).json({
+        error: `Too many verification code requests. Please wait ${formatWaitTime(wait)} before requesting another code.`,
+        retry_after_seconds: wait,
+      });
+    }
+    await recordRateLimitFailure(rlKey, 5, 15 * 60, 15 * 60);
 
     const code = String(crypto.randomInt(100000, 1000000));
     const challenge = signChallenge({ email, purpose, code, ttlSeconds: 600 });

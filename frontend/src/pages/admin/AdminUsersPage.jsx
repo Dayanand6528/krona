@@ -301,7 +301,10 @@ export default function AdminUsersPage() {
                         <FileText className="h-4 w-4 text-[#6D9DB1] shrink-0" />
                         <div className="min-w-0">
                           <p className="font-semibold text-[#371E3B] truncate">{r.file_name}</p>
-                          <p className="text-[11px] text-[#716893]">{r.predicted_domain || 'General'} · {new Date(r.uploaded_at).toLocaleString()}</p>
+                          <p className="text-[11px] text-[#716893]">
+                            {r.predicted_domain || 'General'} · {new Date(r.uploaded_at).toLocaleString()}
+                            {r.expires_at ? ` · Auto-deletes ${new Date(r.expires_at).toLocaleDateString()}` : ''}
+                          </p>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">

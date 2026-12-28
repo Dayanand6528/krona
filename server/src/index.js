@@ -7,6 +7,7 @@ const { getDb, logAudit } = require('./db');
 const { requireAuth } = require('./middleware/auth');
 const { seedDatabase } = require('./seed');
 const { getMlHealth, getModelInfo } = require('./services/mlClient');
+const { startRetentionScheduler } = require('./services/resumeRetention');
 
 const authRoutes = require('./routes/auth');
 const resumeRoutes = require('./routes/resumes');
@@ -19,6 +20,8 @@ const adminRoutes = require('./routes/admin');
 // Initialize local SQLite database and idempotently seed core demo records
 const dbCounts = seedDatabase();
 console.log('[db] Local SQLite ready:', dbCounts);
+// Start universal 7-day resume auto-deletion scheduler
+startRetentionScheduler();
 
 const app = express();
 

@@ -65,13 +65,128 @@ function recordActivity(db, user, action, entityType = null, entityId = null, de
 
 const ACTIVITY_CATEGORIES = {
   Auth: ['USER_REGISTERED', 'USER_LOGIN', 'USER_LOGIN_FAILED', 'USER_LOGIN_BLOCKED', 'USER_LOGOUT', 'PASSWORD_RESET', 'PASSWORD_CHANGED', 'ACCOUNT_DELETED'],
-  Resumes: ['RESUME_UPLOADED', 'RESUME_UPDATED', 'RESUME_REANALYZED', 'RESUME_DELETED', 'RESUME_DOWNLOADED', 'REPORT_PDF_DOWNLOADED', 'EDITED_RESUME_PDF_DOWNLOADED'],
+  Resumes: ['RESUME_UPLOADED', 'RESUME_UPDATED', 'RESUME_REANALYZED', 'RESUME_DELETED', 'RESUME_DOWNLOADED', 'REPORT_PDF_DOWNLOADED', 'EDITED_RESUME_PDF_DOWNLOADED', 'RESUMES_AUTO_PURGED'],
   Jobs: ['JOB_VIEWED', 'JOB_SAVED', 'JOB_UNSAVED', 'RECOMMENDATIONS_GENERATED', 'RECOMMENDATION_VIEWED', 'SKILL_GAP_PROGRESS_UPDATED'],
   Applications: ['APPLICATION_CREATED', 'APPLICATION_STATUS_UPDATED'],
   Profile: ['PROFILE_UPDATED', 'SKILLS_UPDATED', 'PROFILE_ITEM_ADDED', 'PROFILE_ITEM_DELETED'],
   Navigation: ['PAGE_VISITED'],
   Admin: ['ADMIN_CONFIGURED', 'JOB_CREATED', 'JOB_UPDATED', 'JOB_DELETED', 'SKILL_CREATED', 'SKILL_UPDATED', 'SKILL_DELETED', 'USER_UPDATED', 'MODEL_RETRAINED'],
 };
+
+const RESUME_RETENTION_DAYS = 7;
+const LOGIN_RL_KEY = 'krona_login_rl';
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
+function validateStrongPassword(pw) {
+  const s = String(pw || '');
+  if (s.length < 8) return 'Password must be at least 8 characters long.';
+  if (!/[A-Z]/.test(s)) return 'Password must include at least one uppercase letter (A–Z).';
+  if (!/[a-z]/.test(s)) return 'Password must include at least one lowercase letter (a–z).';
+  if (!/[0-9]/.test(s)) return 'Password must include at least one number (0–9).';
+  return '';
+}
+
+function formatWait(seconds) {
+  const s = Math.max(1, Math.ceil(Number(seconds) || 0));
+  if (s >= 60) {
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return r > 0 ? `${m} min ${r} sec` : `${m} min`;
+  }
+  return `${s} sec`;
+}
+
+function readLoginRl() {
+  try { return JSON.parse(localStorage.getItem(LOGIN_RL_KEY) || '{}') || {}; } catch { return {}; }
+}
+function writeLoginRl(map) {
+  try { localStorage.setItem(LOGIN_RL_KEY, JSON.stringify(map)); } catch { /* ignore */ }
+}
+function checkClientLoginLock(email) {
+  const map = readLoginRl();
+  const entry = map[email];
+  if (!entry) return { allowed: true, retryAfterSec: 0 };
+  const now = Date.now();
+  if (entry.lockedUntil && entry.lockedUntil > now) {
+    return { allowed: false, retryAfterSec: Math.ceil((entry.lockedUntil - now) / 1000) };
+  }
+  if (now - entry.windowStart > LOGIN_WINDOW_MS || (entry.lockedUntil && entry.lockedUntil <= now)) {
+    delete map[email];
+    writeLoginRl(map);
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+function recordClientLoginFail(email) {
+  const map = readLoginRl();
+  const now = Date.now();
+  let entry = map[email];
+  if (!entry || now - entry.windowStart > LOGIN_WINDOW_MS || (entry.lockedUntil && entry.lockedUntil <= now)) {
+    entry = { attempts: 1, windowStart: now, lockedUntil: null };
+  } else {
+    entry.attempts += 1;
+  }
+  if (entry.attempts >= LOGIN_MAX_FAILS) entry.lockedUntil = now + LOGIN_WINDOW_MS;
+  map[email] = entry;
+  writeLoginRl(map);
+  return {
+    locked: Boolean(entry.lockedUntil && entry.lockedUntil > now),
+    remaining: Math.max(0, LOGIN_MAX_FAILS - entry.attempts),
+    retryAfterSec: entry.lockedUntil ? Math.ceil((entry.lockedUntil - now) / 1000) : 0,
+  };
+}
+function resetClientLoginLock(email) {
+  const map = readLoginRl();
+  if (map[email]) { delete map[email]; writeLoginRl(map); }
+}
+
+/**
+ * Universal 7-day resume auto-deletion in browser storage.
+ */
+function purgeExpiredResumes(db, maxDays = RESUME_RETENTION_DAYS) {
+  if (!db || !Array.isArray(db.resumes) || db.resumes.length === 0) return 0;
+  const cutoffMs = Date.now() - maxDays * 24 * 60 * 60 * 1000;
+  const expiredIds = new Set();
+  const countByUser = new Map();
+  for (const r of db.resumes) {
+    const ts = new Date(r.uploaded_at || 0).getTime();
+    if (Number.isFinite(ts) && ts > 0 && ts < cutoffMs) {
+      expiredIds.add(r.resume_id);
+      countByUser.set(r.user_id, (countByUser.get(r.user_id) || 0) + 1);
+    }
+  }
+  if (expiredIds.size === 0) return 0;
+  db.resumes = db.resumes.filter((r) => !expiredIds.has(r.resume_id));
+  db.resume_skills = (db.resume_skills || []).filter((rs) => !expiredIds.has(rs.resume_id));
+  db.job_recommendations = (db.job_recommendations || []).filter((jr) => !expiredIds.has(jr.resume_id));
+  for (const [uid, cnt] of countByUser.entries()) {
+    db.notifications = db.notifications || [];
+    db.notifications.unshift({
+      notification_id: db.nextId++,
+      user_id: uid,
+      title: 'Resume Auto-Deleted (7-Day Retention)',
+      message: `${cnt} uploaded resume file(s) older than ${maxDays} days were automatically deleted from storage for your privacy.`,
+      type: 'info',
+      is_read: false,
+      created_at: new Date().toISOString(),
+    });
+  }
+  db.audit_logs = db.audit_logs || [];
+  db.audit_logs.unshift({
+    log_id: db.nextId++,
+    actor_user_id: null,
+    actor_name: 'System',
+    actor_email: '',
+    actor_role: '',
+    action: 'RESUMES_AUTO_PURGED',
+    entity_type: 'resume',
+    entity_id: null,
+    details: `Automatically deleted ${expiredIds.size} expired resume(s) older than ${maxDays} days.`,
+    created_at: new Date().toISOString(),
+  });
+  saveStore(db);
+  return expiredIds.size;
+}
 
 function initStore() {
   // Clean up legacy v1 store containing old demo users
@@ -428,11 +543,15 @@ function getResumeWithSkills(db, row) {
     .filter((rs) => rs.resume_id === row.resume_id)
     .map((rs) => ({ ...skillById.get(rs.skill_id), proficiency: rs.proficiency }))
     .filter((s) => s.skill_id);
-  return { ...row, skills, skill_count: skills.length };
+  const uploadedMs = new Date(row.uploaded_at || Date.now()).getTime();
+  const expiresMs = uploadedMs + RESUME_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const days_remaining = Math.max(0, Math.ceil((expiresMs - Date.now()) / (24 * 60 * 60 * 1000)));
+  return { ...row, expires_at: new Date(expiresMs).toISOString(), days_remaining, skills, skill_count: skills.length };
 }
 
 export async function handleLocalRequest(method, rawUrl, body, config = {}) {
   const db = initStore();
+  purgeExpiredResumes(db, RESUME_RETENTION_DAYS);
   const [pathPart, qs] = rawUrl.split('?');
   const url = pathPart.replace(/^\/api/, '') || '/';
   const query = Object.fromEntries(new URLSearchParams(qs || ''));
@@ -493,7 +612,8 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
     const otp = String(body.otp || '').trim();
     if (!name || name.length < 2) fail('Please enter your name (at least 2 characters).');
     if (!email || !email.includes('@')) fail('Please enter a valid email address.');
-    if (pw.length < 6) fail('Password must be at least 6 characters.');
+    const pwErr = validateStrongPassword(pw);
+    if (pwErr) fail(pwErr);
     if (!/^\d{6}$/.test(otp)) fail('Enter the 6-digit verification code sent to your email.');
     if (db.users.some((u) => u.email === email)) fail('An account with this email already exists.', 409);
     const challenge = sessionStorage.getItem(`krona_otp_signup_${email}`);
@@ -533,6 +653,11 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
   if (url === '/auth/login' && method === 'POST') {
     const email = String(body.email || '').trim().toLowerCase();
     const pw = String(body.password || '');
+    const lock = checkClientLoginLock(email);
+    if (!lock.allowed) {
+      fail(`Too many failed sign-in attempts. Please wait ${formatWait(lock.retryAfterSec)} before trying again.`, 429);
+    }
+
     let u = db.users.find((x) => x.email === email);
     if (!u) {
       // Cross-device login: verify directly against permanent Supabase PostgreSQL!
@@ -543,6 +668,7 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
           body: JSON.stringify({ mode: 'login', email, password: pw }),
         });
         if (cr.ok) {
+          resetClientLoginLock(email);
           const cj = await cr.json();
           if (cj.admin_token) localStorage.setItem(ADMIN_TOKEN_KEY, cj.admin_token);
           u = { ...cj.user, password_hash: await sha256Hex(ADMIN_PASSWORD_SALT + pw) };
@@ -551,25 +677,35 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
           saveStore(db);
           return ok({ token: `local:${u.user_id}`, user: cj.user });
         }
-        if (cr.status === 401 || cr.status === 403) {
+        if (cr.status === 429 || cr.status === 401 || cr.status === 403) {
           const ej = await cr.json().catch(() => ({}));
+          if (cr.status === 401) recordClientLoginFail(email);
           fail(ej.error || 'Invalid email or password.', cr.status);
         }
-      } catch { /* fall through */ }
-      fail('Invalid email or password.', 401);
+      } catch (e) {
+        if (e.status) throw e;
+      }
+      const fl = recordClientLoginFail(email);
+      if (fl.locked) fail(`Too many failed sign-in attempts. Please wait ${formatWait(fl.retryAfterSec)} before trying again.`, 429);
+      const remMsg = fl.remaining <= 2 ? ` ${fl.remaining} attempt${fl.remaining === 1 ? '' : 's'} remaining before temporary lockout.` : '';
+      fail(`Invalid email or password.${remMsg}`, 401);
     }
     const pwHash = await sha256Hex(ADMIN_PASSWORD_SALT + pw);
     const matches = u.password_hash ? u.password_hash === pwHash : u.password === pw;
     if (!matches) {
+      const fl = recordClientLoginFail(email);
       recordActivity(db, u, 'USER_LOGIN_FAILED', 'user', u.user_id, `Failed sign-in attempt for ${email}`);
       saveStore(db);
-      fail('Invalid email or password.', 401);
+      if (fl.locked) fail(`Account temporarily locked after ${LOGIN_MAX_FAILS} failed attempts. Please wait ${formatWait(fl.retryAfterSec)}.`, 429);
+      const remMsg = fl.remaining <= 2 ? ` ${fl.remaining} attempt${fl.remaining === 1 ? '' : 's'} remaining before temporary lockout.` : '';
+      fail(`Invalid email or password.${remMsg}`, 401);
     }
     if (u.status === 'suspended') {
       recordActivity(db, u, 'USER_LOGIN_BLOCKED', 'user', u.user_id, `Suspended account sign-in blocked: ${email}`);
       saveStore(db);
       fail('This account is suspended.', 403);
     }
+    resetClientLoginLock(email);
     recordActivity(db, u, 'USER_LOGIN', 'user', u.user_id, `${u.name} (${u.email}) signed in with password`);
     saveStore(db);
     if (u.role === 'admin') {
@@ -582,8 +718,13 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
         if (sr.ok) {
           const sj = await sr.json();
           if (sj.admin_token) localStorage.setItem(ADMIN_TOKEN_KEY, sj.admin_token);
+        } else if (sr.status === 429) {
+          const ej = await sr.json().catch(() => ({}));
+          fail(ej.error || 'Too many admin login attempts.', 429);
         }
-      } catch { /* ignore */ }
+      } catch (e) {
+        if (e.status === 429) throw e;
+      }
     }
     const { password_hash: _, password: __, ...safe } = u;
     return ok({ token: `local:${u.user_id}`, user: safe });
@@ -644,7 +785,8 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
     const email = String(body.email || '').trim().toLowerCase();
     const code = String(body.code || body.token || '').trim();
     const pw = String(body.password || '');
-    if (pw.length < 6) fail('New password must be at least 6 characters.');
+    const pwErr = validateStrongPassword(pw);
+    if (pwErr) fail(pwErr);
     const u = db.users.find((x) => x.email === email);
     if (!u) fail('Invalid email or verification code.');
     const challenge = sessionStorage.getItem(`krona_otp_reset_${email}`);
@@ -667,7 +809,10 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
     const curHash = await sha256Hex(ADMIN_PASSWORD_SALT + String(body.current_password || ''));
     const curMatch = u.password_hash ? u.password_hash === curHash : u.password === body.current_password;
     if (!curMatch) fail('Current password is incorrect.');
-    u.password_hash = await sha256Hex(ADMIN_PASSWORD_SALT + String(body.new_password || ''));
+    const newPw = String(body.new_password || '');
+    const newPwErr = validateStrongPassword(newPw);
+    if (newPwErr) fail(newPwErr);
+    u.password_hash = await sha256Hex(ADMIN_PASSWORD_SALT + newPw);
     delete u.password;
     recordActivity(db, u, 'PASSWORD_CHANGED', 'user', u.user_id, `${u.email} changed password`);
     saveStore(db);

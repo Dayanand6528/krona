@@ -7,6 +7,7 @@ const { getDb, safeJsonParse, createNotification, logAudit } = require('../db');
 const { UPLOADS_DIR, MAX_UPLOAD_BYTES } = require('../config');
 const { requireAuth } = require('../middleware/auth');
 const { parseResumeFile, analyzeResumeText, exportReportPdf, exportEditedResumePdf } = require('../services/mlClient');
+const { purgeExpiredResumes, computeExpiryInfo } = require('../services/resumeRetention');
 const {
   getAllSkills,
   getResumeSkills,
@@ -51,6 +52,7 @@ const upload = multer({
 
 function formatResumeRow(row, includeSkills = false) {
   if (!row) return null;
+  const expiry = computeExpiryInfo(row.uploaded_at);
   const out = {
     resume_id: row.resume_id,
     user_id: row.user_id,
@@ -61,6 +63,8 @@ function formatResumeRow(row, includeSkills = false) {
     predicted_domain: row.predicted_domain,
     is_primary: Boolean(row.is_primary),
     uploaded_at: row.uploaded_at,
+    expires_at: expiry.expires_at,
+    days_remaining: expiry.days_remaining,
     parsed_data: safeJsonParse(row.parsed_data_json, {}),
     ats_breakdown: safeJsonParse(row.ats_breakdown_json, {}),
   };
@@ -213,6 +217,7 @@ router.post('/upload', requireAuth, (req, res) => {
 
 // GET /api/resumes
 router.get('/', requireAuth, (req, res) => {
+  purgeExpiredResumes();
   const db = getDb();
   const rows = db.prepare(
     'SELECT * FROM resumes WHERE user_id = ? ORDER BY is_primary DESC, uploaded_at DESC, resume_id DESC'

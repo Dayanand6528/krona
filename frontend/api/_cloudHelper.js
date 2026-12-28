@@ -61,3 +61,110 @@ export function verifyAdminRequest(req) {
     return null;
   }
 }
+
+export function getClientIp(req) {
+  const xff = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+  const realIp = String(req.headers?.['x-real-ip'] || '').trim();
+  return xff || realIp || req.socket?.remoteAddress || 'unknown';
+}
+
+export function timingSafeEqualHex(hexA, hexB) {
+  try {
+    const a = Buffer.from(String(hexA || ''), 'hex');
+    const b = Buffer.from(String(hexB || ''), 'hex');
+    return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+export function validateStrongPassword(password) {
+  const pw = String(password || '');
+  if (pw.length < 8) return { valid: false, error: 'Password must be at least 8 characters long.' };
+  if (pw.length > 100) return { valid: false, error: 'Password must be at most 100 characters long.' };
+  if (!/[A-Z]/.test(pw)) return { valid: false, error: 'Password must include at least one uppercase letter (A–Z).' };
+  if (!/[a-z]/.test(pw)) return { valid: false, error: 'Password must include at least one lowercase letter (a–z).' };
+  if (!/[0-9]/.test(pw)) return { valid: false, error: 'Password must include at least one number (0–9).' };
+  return { valid: true };
+}
+
+export function formatWaitTime(seconds) {
+  const s = Math.max(1, Math.ceil(Number(seconds) || 0));
+  if (s >= 60) {
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem > 0 ? `${mins} min ${rem} sec` : `${mins} min`;
+  }
+  return `${s} sec`;
+}
+
+// In-memory fallback map if Supabase RPC is momentarily unreachable
+const memBuckets = new Map();
+
+function memCheck(key, maxAttempts, windowSec) {
+  const now = Date.now();
+  const b = memBuckets.get(key);
+  if (!b) return { allowed: true, locked: false, attempts: 0, remaining: maxAttempts, retry_after_seconds: 0 };
+  if (b.lockedUntil && b.lockedUntil > now) {
+    return { allowed: false, locked: true, attempts: b.attempts, remaining: 0, retry_after_seconds: Math.ceil((b.lockedUntil - now) / 1000) };
+  }
+  if (now - b.windowStart > windowSec * 1000 || (b.lockedUntil && b.lockedUntil <= now)) {
+    memBuckets.delete(key);
+    return { allowed: true, locked: false, attempts: 0, remaining: maxAttempts, retry_after_seconds: 0 };
+  }
+  return { allowed: b.attempts < maxAttempts, locked: b.attempts >= maxAttempts, attempts: b.attempts, remaining: Math.max(0, maxAttempts - b.attempts), retry_after_seconds: 0 };
+}
+
+function memFail(key, maxAttempts, windowSec, lockSec) {
+  const now = Date.now();
+  let b = memBuckets.get(key);
+  if (!b || now - b.windowStart > windowSec * 1000 || (b.lockedUntil && b.lockedUntil <= now)) {
+    b = { attempts: 1, windowStart: now, lockedUntil: null };
+  } else {
+    b.attempts += 1;
+  }
+  if (b.attempts >= maxAttempts) {
+    b.lockedUntil = now + lockSec * 1000;
+  }
+  memBuckets.set(key, b);
+  return {
+    allowed: !b.lockedUntil || b.lockedUntil <= now,
+    locked: Boolean(b.lockedUntil && b.lockedUntil > now),
+    attempts: b.attempts,
+    remaining: Math.max(0, maxAttempts - b.attempts),
+    retry_after_seconds: b.lockedUntil ? Math.max(1, Math.ceil((b.lockedUntil - now) / 1000)) : 0,
+  };
+}
+
+export async function checkRateLimit(key, maxAttempts = 5, windowSec = 900, lockSec = 900) {
+  try {
+    const res = await callSupabaseRpc('krona_check_rate_limit', {
+      p_key: key,
+      p_max_attempts: maxAttempts,
+      p_window_seconds: windowSec,
+      p_lock_seconds: lockSec,
+    });
+    if (res && typeof res === 'object') return res;
+  } catch { /* fallback to memory */ }
+  return memCheck(key, maxAttempts, windowSec);
+}
+
+export async function recordRateLimitFailure(key, maxAttempts = 5, windowSec = 900, lockSec = 900) {
+  try {
+    const res = await callSupabaseRpc('krona_record_rate_fail', {
+      p_key: key,
+      p_max_attempts: maxAttempts,
+      p_window_seconds: windowSec,
+      p_lock_seconds: lockSec,
+    });
+    if (res && typeof res === 'object') return res;
+  } catch { /* fallback to memory */ }
+  return memFail(key, maxAttempts, windowSec, lockSec);
+}
+
+export async function resetRateLimit(key) {
+  memBuckets.delete(key);
+  try {
+    await callSupabaseRpc('krona_reset_rate_limit', { p_key: key });
+  } catch { /* non-fatal */ }
+}

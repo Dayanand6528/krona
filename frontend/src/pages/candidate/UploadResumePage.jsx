@@ -114,6 +114,9 @@ export default function UploadResumePage() {
         <p className="text-sm text-[#534A72] mt-1">
           Upload your PDF or DOCX resume to extract skills, evaluate your ATS score, and download an enhanced single-page PDF.
         </p>
+        <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#E3EFEC] px-3 py-1 text-[11px] font-medium text-[#371E3B]">
+          Privacy policy: Uploaded resumes are automatically deleted from storage 7 days after upload.
+        </p>
       </div>
 
       {/* Smooth Drag & Drop Card */}
@@ -212,6 +215,9 @@ export default function UploadResumePage() {
                     </div>
                     <p className="text-xs text-[#716893] mt-0.5">
                       Uploaded {new Date(r.uploaded_at).toLocaleString()} · {r.skill_count} skills · Score: <strong className="text-[#371E3B]">{r.ats_readiness_score}/100</strong>
+                      {typeof r.days_remaining === 'number' && (
+                        <> · <span className="text-[#4B7B8F] font-medium">Auto-deletes in {r.days_remaining}d</span></>
+                      )}
                     </p>
                   </div>
                 </div>

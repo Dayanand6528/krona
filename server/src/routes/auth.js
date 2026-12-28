@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { z } = require('zod');
+const rateLimit = require('express-rate-limit');
 const { getDb, createNotification, logAudit } = require('../db');
 const { UPLOADS_DIR } = require('../config');
 const { signToken, requireAuth } = require('../middleware/auth');
@@ -22,11 +23,79 @@ const router = express.Router();
 
 const OTP_TTL_MINUTES = 10;
 const MAX_OTP_ATTEMPTS = 5;
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginFailures = new Map();
+
+function checkLocalLoginLock(key) {
+  const now = Date.now();
+  const entry = loginFailures.get(key);
+  if (!entry) return { allowed: true, remaining: LOGIN_MAX_FAILS, retryAfterSec: 0 };
+  if (entry.lockedUntil && entry.lockedUntil > now) {
+    return { allowed: false, remaining: 0, retryAfterSec: Math.ceil((entry.lockedUntil - now) / 1000) };
+  }
+  if (now - entry.windowStart > LOGIN_WINDOW_MS || (entry.lockedUntil && entry.lockedUntil <= now)) {
+    loginFailures.delete(key);
+    return { allowed: true, remaining: LOGIN_MAX_FAILS, retryAfterSec: 0 };
+  }
+  return { allowed: entry.attempts < LOGIN_MAX_FAILS, remaining: Math.max(0, LOGIN_MAX_FAILS - entry.attempts), retryAfterSec: 0 };
+}
+
+function recordLocalLoginFail(key) {
+  const now = Date.now();
+  let entry = loginFailures.get(key);
+  if (!entry || now - entry.windowStart > LOGIN_WINDOW_MS || (entry.lockedUntil && entry.lockedUntil <= now)) {
+    entry = { attempts: 1, windowStart: now, lockedUntil: null };
+  } else {
+    entry.attempts += 1;
+  }
+  if (entry.attempts >= LOGIN_MAX_FAILS) entry.lockedUntil = now + LOGIN_WINDOW_MS;
+  loginFailures.set(key, entry);
+  return {
+    locked: Boolean(entry.lockedUntil && entry.lockedUntil > now),
+    remaining: Math.max(0, LOGIN_MAX_FAILS - entry.attempts),
+    retryAfterSec: entry.lockedUntil ? Math.ceil((entry.lockedUntil - now) / 1000) : 0,
+  };
+}
+
+function formatWait(seconds) {
+  const s = Math.max(1, Math.ceil(seconds));
+  if (s >= 60) {
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return r > 0 ? `${m} min ${r} sec` : `${m} min`;
+  }
+  return `${s} sec`;
+}
+
+const strongPasswordSchema = z.string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(100)
+  .regex(/[A-Z]/, 'Password must include at least one uppercase letter')
+  .regex(/[a-z]/, 'Password must include at least one lowercase letter')
+  .regex(/[0-9]/, 'Password must include at least one number');
+
+const loginIpLimiter = rateLimit({
+  windowMs: LOGIN_WINDOW_MS,
+  max: 20,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many failed login attempts from this network. Please wait 15 minutes.' },
+});
+
+const otpIpLimiter = rateLimit({
+  windowMs: LOGIN_WINDOW_MS,
+  max: 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many verification code requests. Please wait a few minutes.' },
+});
 
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
   email: z.string().trim().email('Enter a valid email address').max(255),
-  password: z.string().min(6, 'Password must be at least 6 characters').max(100),
+  password: strongPasswordSchema,
   otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code sent to your email'),
 });
 
@@ -83,7 +152,7 @@ function verifyStoredOtp(email, purpose, code) {
 }
 
 // POST /api/auth/send-signup-otp
-router.post('/send-signup-otp', async (req, res) => {
+router.post('/send-signup-otp', otpIpLimiter, async (req, res) => {
   try {
     const name = String(req.body?.name || '').trim() || 'there';
     const check = await validateGenuineEmail(req.body?.email);
@@ -158,26 +227,47 @@ router.post('/register', async (req, res) => {
   res.status(201).json({ token, user, email_verified: true });
 });
 
-// POST /api/auth/login (password login + real-time SMTP login security alert)
-router.post('/login', (req, res) => {
+// POST /api/auth/login (rate-limited password login)
+router.post('/login', loginIpLimiter, (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Please provide a valid email and password.' });
   }
-  const { email, password } = parsed.data;
+  const emailLower = parsed.data.email.toLowerCase();
+  const { password } = parsed.data;
+  const rlKey = `login:${emailLower}:${req.ip || 'local'}`;
+  const lockCheck = checkLocalLoginLock(rlKey);
+  if (!lockCheck.allowed) {
+    res.setHeader('Retry-After', String(lockCheck.retryAfterSec));
+    return res.status(429).json({
+      error: `Too many failed sign-in attempts. Please wait ${formatWait(lockCheck.retryAfterSec)} before trying again.`,
+      retry_after_seconds: lockCheck.retryAfterSec,
+    });
+  }
+
   const db = getDb();
-  const userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email.toLowerCase());
+  const userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(emailLower);
   if (!userRow || !userRow.password_hash || !bcrypt.compareSync(password, userRow.password_hash)) {
+    const fail = recordLocalLoginFail(rlKey);
     if (userRow) {
-      logAudit(userRow.user_id, 'USER_LOGIN_FAILED', 'user', userRow.user_id, `Failed sign-in attempt for ${email.toLowerCase()}`);
+      logAudit(userRow.user_id, 'USER_LOGIN_FAILED', 'user', userRow.user_id, `Failed sign-in attempt for ${emailLower}`);
     }
-    return res.status(401).json({ error: 'Invalid email or password.' });
+    if (fail.locked) {
+      res.setHeader('Retry-After', String(fail.retryAfterSec));
+      return res.status(429).json({
+        error: `Account temporarily locked after ${LOGIN_MAX_FAILS} failed attempts. Please wait ${formatWait(fail.retryAfterSec)}.`,
+        retry_after_seconds: fail.retryAfterSec,
+      });
+    }
+    const remNote = fail.remaining <= 2 ? ` ${fail.remaining} attempt${fail.remaining === 1 ? '' : 's'} remaining before temporary lockout.` : '';
+    return res.status(401).json({ error: `Invalid email or password.${remNote}`, remaining_attempts: fail.remaining });
   }
   if (userRow.status === 'suspended') {
-    logAudit(userRow.user_id, 'USER_LOGIN_BLOCKED', 'user', userRow.user_id, `Suspended account sign-in blocked: ${email.toLowerCase()}`);
+    logAudit(userRow.user_id, 'USER_LOGIN_BLOCKED', 'user', userRow.user_id, `Suspended account sign-in blocked: ${emailLower}`);
     return res.status(403).json({ error: 'Account suspended. Contact an administrator.' });
   }
 
+  loginFailures.delete(rlKey);
   const user = {
     user_id: userRow.user_id,
     name: userRow.name,
@@ -193,7 +283,7 @@ router.post('/login', (req, res) => {
 });
 
 // POST /api/auth/send-login-otp (passwordless real-time email sign-in code)
-router.post('/send-login-otp', async (req, res) => {
+router.post('/send-login-otp', otpIpLimiter, async (req, res) => {
   try {
     const check = await validateGenuineEmail(req.body?.email);
     if (!check.valid) return res.status(400).json({ error: check.error });
@@ -227,7 +317,7 @@ router.post('/send-login-otp', async (req, res) => {
 });
 
 // POST /api/auth/verify-login-otp
-router.post('/verify-login-otp', (req, res) => {
+router.post('/verify-login-otp', loginIpLimiter, (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const code = String(req.body?.code || req.body?.otp || '').trim();
   if (!email || !/^\d{6}$/.test(code)) {
@@ -283,7 +373,7 @@ router.get('/me', requireAuth, (req, res) => {
 });
 
 // POST /api/auth/forgot-password (real Brevo SMTP 6-digit reset code — never returned in response!)
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', otpIpLimiter, async (req, res) => {
   try {
     const check = await validateGenuineEmail(req.body?.email);
     if (!check.valid) return res.status(400).json({ error: check.error });
@@ -324,8 +414,9 @@ router.post('/reset-password', (req, res) => {
   const code = String(req.body?.code || req.body?.token || '').trim();
   const newPassword = String(req.body?.password || '');
 
-  if (newPassword.length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  const pwParsed = strongPasswordSchema.safeParse(newPassword);
+  if (!pwParsed.success) {
+    return res.status(400).json({ error: pwParsed.error.issues[0].message });
   }
   const db = getDb();
 
@@ -361,8 +452,9 @@ router.post('/reset-password', (req, res) => {
 router.post('/change-password', requireAuth, (req, res) => {
   const currentPassword = String(req.body?.current_password || '');
   const newPassword = String(req.body?.new_password || '');
-  if (newPassword.length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  const pwParsed = strongPasswordSchema.safeParse(newPassword);
+  if (!pwParsed.success) {
+    return res.status(400).json({ error: pwParsed.error.issues[0].message });
   }
   const db = getDb();
   const userRow = db.prepare('SELECT password_hash FROM users WHERE user_id = ?').get(req.user.user_id);
