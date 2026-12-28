@@ -55,7 +55,6 @@ export default async function handler(req, res) {
       replyTo: process.env.SMTP_REPLY_TO || 'dayanand6528@gmail.com',
       to: email,
       subject: tpl.subject,
-      headers: { 'X-Priority': '1', Priority: 'urgent', Importance: 'high' },
       text: `${code} is your KRONA verification code (expires in 10 minutes).\n\n${tpl.greeting}\n\n${tpl.intro}\n\n${tpl.footnote}`,
       html: buildEmailShell({ ...tpl, code, recipientEmail: email }),
     });

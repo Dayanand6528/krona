@@ -183,13 +183,12 @@ async function sendOtpEmail({ to, name = 'there', code, purpose }) {
   const html = buildEmailShell({ ...tpl, code, recipientEmail: to });
   const text = `${code} is your KRONA verification code (expires in 10 minutes).\n\n${tpl.greeting}\n\n${tpl.intro}\n\n${tpl.footnote}`;
 
-  const fromAddr = SMTP_FROM || `"KRONA" <${SMTP_USER}>`;
+  const fromAddr = SMTP_FROM || '"KRONA" <dayanand6528@gmail.com>';
   const info = await getTransporter().sendMail({
     from: fromAddr,
     replyTo: process.env.SMTP_REPLY_TO || 'dayanand6528@gmail.com',
     to,
     subject: tpl.subject,
-    headers: { 'X-Priority': '1', Priority: 'urgent', Importance: 'high' },
     text,
     html,
   });
