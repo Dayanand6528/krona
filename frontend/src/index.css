@@ -17,24 +17,44 @@
 
 @layer base {
   html {
-    scroll-behavior: smooth;
     font-family: 'DM Sans', system-ui, sans-serif;
     background-color: var(--sand-light);
     color: var(--plum);
+    min-height: 100%;
+    height: auto;
+    overflow-x: clip;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
   h1, h2, h3, h4, h5 {
     font-family: 'Space Grotesk', system-ui, sans-serif;
     letter-spacing: -0.02em;
   }
   body {
+    position: relative;
     background-color: var(--sand-light);
+    color: var(--plum);
+    min-height: 100vh;
+    height: auto;
+    overflow-x: clip;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* Fixed ambient gradient on a pseudo-element avoids Chromium's background-attachment: fixed scroll bug */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     background-image:
       radial-gradient(circle at 12% 10%, rgba(151, 186, 179, 0.18), transparent 40%),
       radial-gradient(circle at 90% 85%, rgba(109, 157, 177, 0.14), transparent 42%),
       radial-gradient(circle at 75% 15%, rgba(240, 227, 183, 0.35), transparent 38%);
-    background-attachment: fixed;
-    color: var(--plum);
-    overflow-x: hidden;
+  }
+  #root {
+    min-height: 100vh;
+    height: auto;
   }
 }
 

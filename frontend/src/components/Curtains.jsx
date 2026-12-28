@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BOLIVIAN_BANDS, OrbitalMotif } from './KronaBrand';
 
 /**
@@ -7,18 +7,20 @@ import { BOLIVIAN_BANDS, OrbitalMotif } from './KronaBrand';
  */
 export function IntroCurtain({ onComplete }) {
   const [phase, setPhase] = useState('hold');
+  const completeRef = useRef(onComplete);
+  completeRef.current = onComplete;
 
   useEffect(() => {
     const t1 = setTimeout(() => setPhase('wipe'), 1550);
     const t2 = setTimeout(() => {
       setPhase('done');
-      onComplete?.();
+      completeRef.current?.();
     }, 2450);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [onComplete]);
+  }, []);
 
   if (phase === 'done') return null;
 

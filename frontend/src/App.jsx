@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import { IntroCurtain, KronaLoader } from './components/Curtains';
+import { resetBodyScrollLock } from './components/UI';
 
 import PublicLayout from './layouts/PublicLayout';
 import AppLayout from './layouts/AppLayout';
@@ -42,11 +43,21 @@ function GuestOnlyRoute({ children }) {
   return children;
 }
 
+function ScrollManager() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    resetBodyScrollLock();
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
   const [introDone, setIntroDone] = useState(false);
 
   return (
     <>
+      <ScrollManager />
       {!introDone && <IntroCurtain onComplete={() => setIntroDone(true)} />}
 
       <Routes>

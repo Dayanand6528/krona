@@ -174,15 +174,29 @@ export function EmptyState({ icon: Icon, title, description, action }) {
   );
 }
 
+let openModalCount = 0;
+
+export function resetBodyScrollLock() {
+  openModalCount = 0;
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = '';
+    document.documentElement.style.overflow = '';
+  }
+}
+
 export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   useEffect(() => {
     if (!open) return;
-    const prev = document.body.style.overflow;
+    openModalCount += 1;
     document.body.style.overflow = 'hidden';
     const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prev;
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) {
+        document.body.style.overflow = '';
+        document.documentElement.style.overflow = '';
+      }
       window.removeEventListener('keydown', onKey);
     };
   }, [open, onClose]);
@@ -205,7 +219,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' })
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-6 overflow-y-auto">{children}</div>
+        <div className="p-6 overflow-y-auto overscroll-contain">{children}</div>
       </div>
     </div>,
     document.body

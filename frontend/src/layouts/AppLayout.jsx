@@ -121,7 +121,7 @@ export default function AppLayout() {
 
       {/* Smooth Deep Aubergine Sidebar with subtle Bolivian Beauty ribbon */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-68 bg-[#371E3B] text-[#FAF6E9] flex shadow-lift transition-transform duration-300 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 bg-[#371E3B] text-[#FAF6E9] flex shadow-lift transition-transform duration-300 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
         style={{ width: '268px' }}
