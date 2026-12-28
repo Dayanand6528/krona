@@ -390,6 +390,55 @@ router.patch('/users/:userId', (req, res) => {
   res.json({ message: 'User account updated.' });
 });
 
+// GET /api/admin/resumes/:resumeId (allow admin to manually inspect any user's uploaded resume)
+router.get('/resumes/:resumeId', (req, res) => {
+  const db = getDb();
+  const resumeId = Number(req.params.resumeId);
+  const row = db.prepare(`
+    SELECT r.*, u.name AS owner_name, u.email AS owner_email
+    FROM resumes r
+    LEFT JOIN users u ON u.user_id = r.user_id
+    WHERE r.resume_id = ?
+  `).get(resumeId);
+  if (!row) return res.status(404).json({ error: 'Resume not found.' });
+  res.json({
+    resume: {
+      resume_id: row.resume_id,
+      user_id: row.user_id,
+      owner_name: row.owner_name,
+      owner_email: row.owner_email,
+      file_name: row.file_name,
+      mime_type: row.mime_type,
+      file_size_bytes: row.file_size_bytes,
+      ats_readiness_score: row.ats_readiness_score,
+      predicted_domain: row.predicted_domain,
+      uploaded_at: row.uploaded_at,
+      extracted_text: row.extracted_text || '',
+      parsed_data: safeJsonParse(row.parsed_data_json, {}),
+      ats_breakdown: safeJsonParse(row.ats_breakdown_json, {}),
+      has_original_file: Boolean(row.file_path),
+      download_url: `/api/resumes/${row.resume_id}/download`,
+    },
+  });
+});
+
+// POST /api/admin/broadcast (manual update notification sent to ALL active users ONLY when admin clicks Send)
+router.post('/broadcast', (req, res) => {
+  const db = getDb();
+  const title = String(req.body?.title || '').trim().slice(0, 120);
+  const message = String(req.body?.message || '').trim().slice(0, 2000);
+  if (title.length < 2 || message.length < 5) {
+    return res.status(400).json({ error: 'Please enter both a clear title and update message.' });
+  }
+  const activeUsers = db.prepare("SELECT user_id FROM users WHERE status = 'active'").all();
+  const ins = db.prepare('INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)');
+  for (const u of activeUsers) {
+    ins.run(u.user_id, title, message, 'info');
+  }
+  logAudit(req.user.user_id, 'ADMIN_BROADCAST_SENT', 'notification', 'all', `${title} -> sent to ${activeUsers.length} user(s)`);
+  res.json({ ok: true, sent_count: activeUsers.length, message: `Sent notification to ${activeUsers.length} user(s).` });
+});
+
 // ML MODEL RETRAIN
 router.post('/model/retrain', async (req, res) => {
   try {

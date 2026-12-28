@@ -1,16 +1,53 @@
 ﻿import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Users, Upload, FileDown, Activity, LogIn, RefreshCw, Cpu, Tags } from 'lucide-react';
+import { Users, Upload, FileDown, Activity, LogIn, RefreshCw, Cpu, Tags, Megaphone, Send } from 'lucide-react';
 import api from '../../services/api';
+import { useToast } from '../../context/ToastContext';
 import { StatCard, LoadingState } from '../../components/UI';
 import CloudUnlockBar from '../../components/CloudUnlockBar';
 
 export default function AdminOverviewPage() {
   const navigate = useNavigate();
+  const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState(null);
   const [recentLogins, setRecentLogins] = useState([]);
+  const [bTitle, setBTitle] = useState('');
+  const [bMessage, setBMessage] = useState('');
+  const [bEmail, setBEmail] = useState(false);
+  const [bConfirm, setBConfirm] = useState(false);
+  const [bSending, setBSending] = useState(false);
+
+  const handleBroadcastSend = async (e) => {
+    e.preventDefault();
+    if (!bConfirm) {
+      if (bTitle.trim().length < 2 || bMessage.trim().length < 5) {
+        toast('Please enter both a title and update message first.', 'error');
+        return;
+      }
+      setBConfirm(true);
+      return;
+    }
+    setBSending(true);
+    try {
+      const { data: res } = await api.post('/admin/broadcast', {
+        title: bTitle.trim(),
+        message: bMessage.trim(),
+        send_email: bEmail,
+      });
+      toast(res.message || 'Update notification sent to all users!', 'success');
+      setBTitle('');
+      setBMessage('');
+      setBEmail(false);
+      setBConfirm(false);
+      load(true);
+    } catch (err) {
+      toast(err.message || 'Could not send update.', 'error');
+    } finally {
+      setBSending(false);
+    }
+  };
 
   const load = useCallback((isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -144,6 +181,71 @@ export default function AdminOverviewPage() {
           </div>
         )}
       </div>
+
+      {/* Manual Admin Update Notification Block — ONLY sends when admin writes message & clicks Send */}
+      <form onSubmit={handleBroadcastSend} className="card-sand p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-start gap-3">
+            <div className="rounded-2xl bg-[#FFFCF4] p-2.5 text-[#371E3B] shadow-soft shrink-0">
+              <Megaphone className="h-5 w-5 text-[#6D9DB1]" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[#371E3B]">Send Update Notification to All Users</h2>
+              <p className="text-xs text-[#534A72] mt-0.5">
+                Manual control only — notifications are never sent automatically. Write a feature update below and click Send to notify all {s.total_users ?? 0} registered user{(s.total_users ?? 0) === 1 ? '' : 's'}.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="sm:col-span-2">
+            <label className="label">Update Title</label>
+            <input
+              className="input bg-[#FFFCF4]"
+              placeholder="e.g. New Feature: Improved Resume Project Splitter & ATS Report"
+              value={bTitle}
+              onChange={(e) => { setBTitle(e.target.value); setBConfirm(false); }}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="label">Update Message</label>
+            <textarea
+              className="input bg-[#FFFCF4] min-h-[85px]"
+              placeholder="Write the exact update message you want every user to receive..."
+              value={bMessage}
+              onChange={(e) => { setBMessage(e.target.value); setBConfirm(false); }}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-[#371E3B] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={bEmail}
+              onChange={(e) => { setBEmail(e.target.checked); setBConfirm(false); }}
+              className="rounded border-[#371E3B]/30 accent-[#371E3B]"
+            />
+            Also send this update via email to every registered user
+          </label>
+          <div className="flex items-center gap-2">
+            {bConfirm && (
+              <button type="button" onClick={() => setBConfirm(false)} className="btn-secondary !py-2 !text-xs">
+                Cancel
+              </button>
+            )}
+            <button type="submit" disabled={bSending || needsUnlock} className="btn-primary !py-2 !text-xs">
+              <Send className="h-3.5 w-3.5" />
+              {bSending
+                ? 'Sending...'
+                : bConfirm
+                ? `Confirm & Send to All ${s.total_users ?? 0} Users`
+                : 'Send Notification to All Users'}
+            </button>
+          </div>
+        </div>
+      </form>
     </div>
   );
 }

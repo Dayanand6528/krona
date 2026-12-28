@@ -35,6 +35,12 @@ export default async function handler(req, res) {
       p_resume_file: body.resume_file ? String(body.resume_file).slice(0, 200) : null,
       p_resume_score: body.resume_score !== undefined && body.resume_score !== null ? Number(body.resume_score) : null,
       p_resume_domain: body.resume_domain ? String(body.resume_domain).slice(0, 100) : null,
+      p_extracted_text: body.extracted_text ? String(body.extracted_text).slice(0, 80000) : null,
+      p_parsed_json: body.parsed_json ? String(body.parsed_json).slice(0, 120000) : null,
+      p_ats_json: body.ats_json ? String(body.ats_json).slice(0, 60000) : null,
+      p_mime_type: body.mime_type ? String(body.mime_type).slice(0, 120) : null,
+      p_file_size: body.file_size !== undefined && body.file_size !== null ? Number(body.file_size) : null,
+      p_file_base64: body.file_base64 ? String(body.file_base64) : null,
     });
     return res.status(200).json({ ok: true, log_id: logId });
   } catch (err) {

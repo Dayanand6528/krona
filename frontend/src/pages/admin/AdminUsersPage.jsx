@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, Eye, Upload, FileDown, ExternalLink, FileText, Search, RefreshCw } from 'lucide-react';
+import { Activity, Eye, Upload, FileDown, ExternalLink, FileText, Search, RefreshCw, Download } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { LoadingState, Modal } from '../../components/UI';
@@ -16,8 +16,49 @@ export default function AdminUsersPage() {
   const [dataSource, setDataSource] = useState('local');
   const [needsCloudAuth, setNeedsCloudAuth] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
+  const [inspectResume, setInspectResume] = useState(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectTab, setInspectTab] = useState('structured'); // 'structured' | 'raw' | 'ats'
   const [query, setQuery] = useState('');
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'active'
+
+  const handleViewResume = async (resumeId) => {
+    setInspectLoading(true);
+    setInspectTab('structured');
+    setInspectResume({ resume_id: resumeId, loading: true });
+    try {
+      const { data } = await api.get(`/admin/resumes/${resumeId}`);
+      setInspectResume(data.resume);
+    } catch (err) {
+      toast(err.message || 'Could not load resume.', 'error');
+      setInspectResume(null);
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  const handleDownloadOriginal = (resObj) => {
+    if (!resObj) return;
+    if (resObj.file_base64) {
+      const bin = atob(resObj.file_base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: resObj.mime_type || 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = resObj.file_name || 'resume.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast('Original resume downloaded!', 'success');
+    } else if (resObj.download_url) {
+      window.open(resObj.download_url, '_blank');
+    } else {
+      toast('Original file bytes were not stored for this older upload — check Structured View or Extracted Text.', 'info');
+    }
+  };
 
   const load = (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -263,9 +304,18 @@ export default function AdminUsersPage() {
                           <p className="text-[11px] text-[#716893]">{r.predicted_domain || 'General'} · {new Date(r.uploaded_at).toLocaleString()}</p>
                         </div>
                       </div>
-                      <span className="rounded-full bg-[#E3EFEC] px-2.5 py-0.5 font-mono font-bold text-[#371E3B] shrink-0">
-                        {r.ats_readiness_score ?? '—'}/100
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="rounded-full bg-[#E3EFEC] px-2.5 py-0.5 font-mono font-bold text-[#371E3B]">
+                          {r.ats_readiness_score ?? '—'}/100
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleViewResume(r.resume_id)}
+                          className="btn-primary !py-1 !px-2.5 !text-[11px]"
+                        >
+                          <Eye className="h-3 w-3" /> View Resume
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -282,6 +332,139 @@ export default function AdminUsersPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Manual Resume Inspector Modal for Admin */}
+      <Modal
+        open={Boolean(inspectResume)}
+        onClose={() => setInspectResume(null)}
+        title={inspectResume && !inspectResume.loading ? `Inspect Resume — ${inspectResume.file_name}` : 'Loading Resume...'}
+        maxWidth="max-w-4xl"
+      >
+        {inspectLoading || inspectResume?.loading ? (
+          <LoadingState message="Loading resume content for manual review..." />
+        ) : inspectResume ? (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-2xl bg-[#FAF6E9] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="font-bold text-sm text-[#371E3B]">{inspectResume.owner_name || 'User'} <span className="font-normal text-[#716893]">({inspectResume.owner_email})</span></p>
+                <p className="text-[#534A72] mt-0.5">
+                  ATS: <strong>{inspectResume.ats_readiness_score ?? '—'}/100</strong> · Area: <strong>{inspectResume.predicted_domain || 'General'}</strong> · Uploaded {new Date(inspectResume.uploaded_at).toLocaleString()}
+                </p>
+              </div>
+              {inspectResume.has_original_file || inspectResume.download_url ? (
+                <button type="button" onClick={() => handleDownloadOriginal(inspectResume)} className="btn-primary !py-2 !px-3.5 !text-xs shrink-0">
+                  <Download className="h-3.5 w-3.5" /> Download Original File
+                </button>
+              ) : (
+                <span className="rounded-full bg-[#F0E3B7] px-3 py-1 text-[10px] font-semibold text-[#371E3B] shrink-0">Text view only (older upload)</span>
+              )}
+            </div>
+
+            <div className="inline-flex rounded-xl bg-[#FAF6E9] p-1 gap-1 border border-[#371E3B]/10">
+              {[['structured', 'Structured View'], ['raw', 'Raw Extracted Text'], ['ats', 'ATS Breakdown']].map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setInspectTab(k)}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${inspectTab === k ? 'bg-[#371E3B] text-[#FAF6E9]' : 'text-[#534A72] hover:text-[#371E3B]'}`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            {inspectTab === 'structured' && (() => {
+              const pd = inspectResume.parsed_data || {};
+              const hasAny = pd.summary || pd.contact?.email || (pd.education?.length || 0) > 0 || (pd.projects?.length || 0) > 0 || (pd.experience?.length || 0) > 0 || (pd.skill_lines?.length || 0) > 0;
+              if (!hasAny) {
+                return <div className="rounded-2xl bg-[#FFFCF4] border border-[#371E3B]/10 p-5 text-[#534A72]">This resume was uploaded before full content storage was enabled. All new uploads automatically store full parsed details, extracted text, and the original PDF/DOCX for manual review.</div>;
+              }
+              return (
+                <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
+                  {pd.contact && (
+                    <div className="rounded-2xl bg-[#FFFCF4] border border-[#371E3B]/10 p-4 space-y-1">
+                      <p className="font-bold text-[#371E3B] text-sm">{pd.contact.name || inspectResume.owner_name}</p>
+                      <p className="text-[#534A72]">{[pd.contact.location, pd.contact.phone, pd.contact.email, pd.contact.linkedin_url, pd.contact.github_url, pd.contact.instagram_url, pd.contact.portfolio_url].filter(Boolean).join(' · ')}</p>
+                    </div>
+                  )}
+                  {pd.summary && (
+                    <div className="rounded-2xl bg-[#FFFCF4] border border-[#371E3B]/10 p-4">
+                      <p className="font-bold text-[#371E3B] mb-1">Summary</p>
+                      <p className="text-[#534A72] leading-relaxed">{pd.summary}</p>
+                    </div>
+                  )}
+                  {(pd.education || []).length > 0 && (
+                    <div className="rounded-2xl bg-[#F5EED6]/60 p-4 space-y-1.5">
+                      <p className="font-bold text-[#371E3B]">Education</p>
+                      {pd.education.map((e, i) => (
+                        <p key={i} className="text-[#371E3B]"><strong>{e.degree || e.title}</strong> — {[e.institution !== e.degree ? e.institution : '', e.date, e.grade].filter(Boolean).join(' · ')}</p>
+                      ))}
+                    </div>
+                  )}
+                  {(pd.experience || []).length > 0 && (
+                    <div className="rounded-2xl bg-[#FFFCF4] border border-[#371E3B]/10 p-4 space-y-2">
+                      <p className="font-bold text-[#371E3B]">Experience</p>
+                      {pd.experience.map((e, i) => (
+                        <div key={i}><p className="font-semibold text-[#371E3B]">{e.title} {e.date ? `(${e.date})` : ''}</p><p className="text-[#534A72]">{e.details}</p></div>
+                      ))}
+                    </div>
+                  )}
+                  {(pd.projects || []).length > 0 && (
+                    <div className="rounded-2xl bg-[#FFFCF4] border border-[#371E3B]/10 p-4 space-y-2">
+                      <p className="font-bold text-[#371E3B]">Projects ({pd.projects.length})</p>
+                      {pd.projects.map((p, i) => (
+                        <div key={i} className="rounded-xl bg-[#FAF6E9] p-3">
+                          <p className="font-bold text-[#371E3B]">{p.title}</p>
+                          {p.subtitle && <p className="text-[#4B7B8F] text-[11px]">{p.subtitle}</p>}
+                          <p className="text-[#534A72] mt-0.5">{p.details}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {(pd.skill_lines || []).length > 0 && (
+                    <div className="rounded-2xl bg-[#E3EFEC]/70 p-4 space-y-1">
+                      <p className="font-bold text-[#371E3B]">Skills</p>
+                      {pd.skill_lines.map((row, i) => (
+                        <p key={i} className="text-[#371E3B]"><strong>{row.label}:</strong> {row.items}</p>
+                      ))}
+                    </div>
+                  )}
+                  {(pd.certifications || []).length > 0 && (
+                    <div className="rounded-2xl bg-[#FAF6E9] p-4">
+                      <p className="font-bold text-[#371E3B] mb-1">Certifications</p>
+                      <p className="text-[#534A72]">{pd.certifications.join(' · ')}</p>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {inspectTab === 'raw' && (
+              <pre className="rounded-2xl bg-[#1F1722] text-[#FAF6E9] p-4 max-h-[55vh] overflow-auto whitespace-pre-wrap text-[11px] leading-relaxed font-mono">
+                {inspectResume.extracted_text || 'No extracted text stored for this older upload.'}
+              </pre>
+            )}
+
+            {inspectTab === 'ats' && (
+              <div className="space-y-2 max-h-[55vh] overflow-y-auto">
+                {(inspectResume.ats_breakdown?.breakdown || []).map((b) => (
+                  <div key={b.key} className="rounded-xl bg-[#FAF6E9] p-3 flex items-center justify-between gap-3">
+                    <div><p className="font-bold text-[#371E3B]">{b.label}</p><p className="text-[11px] text-[#534A72]">{b.note}</p></div>
+                    <span className="font-mono font-bold text-[#371E3B] shrink-0">{b.score}/{b.max_score}</span>
+                  </div>
+                ))}
+                {(inspectResume.ats_breakdown?.breakdown || []).length === 0 && (
+                  <p className="text-[#716893] p-4">No ATS breakdown stored for this older upload.</p>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2 border-t border-[#371E3B]/8">
+              <button type="button" onClick={() => setInspectResume(null)} className="btn-secondary !py-2 !text-xs">Close</button>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

@@ -754,10 +754,28 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
     }
     const recs = generateRecsForResume(db, row.resume_id);
     db.notifications.unshift({ notification_id: db.nextId++, user_id: user.user_id, title: 'Resume Checked', message: `${file.name} scored ${row.ats_readiness_score}/100 with ${recs.length} roles matched.`, type: 'success', is_read: false, created_at: new Date().toISOString() });
+    let fileBase64 = null;
+    try {
+      if (file.size && file.size <= 2.5 * 1024 * 1024) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        fileBase64 = btoa(binary);
+      }
+    } catch { /* non-fatal */ }
+
     recordActivity(db, user, 'RESUME_UPLOADED', 'resume', row.resume_id, `Uploaded ${file.name} — score ${row.ats_readiness_score}/100, ${analyzed.skills.length} skills, ${recs.length} job matches`, {
       resume_file: file.name,
       resume_score: row.ats_readiness_score,
       resume_domain: row.predicted_domain,
+      extracted_text: rawText.slice(0, 80000),
+      parsed_json: JSON.stringify(analyzed.parsed).slice(0, 120000),
+      ats_json: JSON.stringify(analyzed.ats).slice(0, 60000),
+      mime_type: file.type || 'application/octet-stream',
+      file_size: file.size || 0,
+      file_base64: fileBase64,
     });
     saveStore(db);
     return ok({ message: 'Resume checked!', resume: getResumeWithSkills(db, row), recommendations_count: recs.length }, 201);
@@ -863,7 +881,17 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
     return ok({ message: 'Removed.' });
   }
   if (url === '/profile/notifications') {
-    const list = db.notifications.filter((n) => n.user_id === user.user_id);
+    let list = db.notifications.filter((n) => n.user_id === user.user_id);
+    try {
+      const nr = await fetch(`/api/cloud/notifications?email=${encodeURIComponent(user.email)}`);
+      if (nr.ok) {
+        const nj = await nr.json();
+        const cloudList = Array.isArray(nj.notifications) ? nj.notifications : [];
+        const seen = new Set(list.map((n) => `${n.title}|${n.message}`));
+        const merged = [...cloudList.filter((cn) => !seen.has(`${cn.title}|${cn.message}`)), ...list];
+        list = merged.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      }
+    } catch { /* fallback to local */ }
     return ok({ notifications: list, unread_count: list.filter((n) => !n.is_read).length });
   }
   if (url === '/profile/notifications/read-all') {
@@ -1122,6 +1150,23 @@ export async function handleLocalRequest(method, rawUrl, body, config = {}) {
       }
       // Never leak stale local/original browser rows when cloud session needs unlocking
       return ok({ users: [], source: 'locked', needs_cloud_auth: true });
+    }
+    if ((m = url.match(/^\/admin\/resumes\/(\d+)$/)) && method === 'GET') {
+      const resData = await fetchCloudAdmin(`/api/cloud/admin-resume?resume_id=${m[1]}`);
+      if (!resData || !resData.resume) fail('Could not load resume from database.', 404);
+      return ok(resData);
+    }
+    if (url === '/admin/broadcast' && method === 'POST') {
+      const tok = localStorage.getItem(ADMIN_TOKEN_KEY);
+      if (!tok) fail('Please unlock the live database first using your admin password.', 401);
+      const r = await fetch('/api/cloud/admin-broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: JSON.stringify(body),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) fail(j.error || 'Broadcast failed.', r.status);
+      return ok(j);
     }
     if ((m = url.match(/^\/admin\/users\/(\d+)$/)) && method === 'PATCH') {
       const u = db.users.find((x) => x.user_id === Number(m[1]));
