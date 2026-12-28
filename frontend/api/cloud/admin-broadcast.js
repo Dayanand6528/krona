@@ -42,7 +42,7 @@ export default async function handler(req, res) {
             replyTo: process.env.SMTP_REPLY_TO || 'dayanand6528@gmail.com',
             to: r.email,
             subject: `KRONA Update: ${title}`,
-            text: `Hi ${r.name || 'there'},\n\n${message}\n\nVisit KRONA: https://krona-career.vercel.app/#/\n\n— KRONA`,
+            text: `Hi ${r.name || 'there'},\n\n${message}\n\nVisit KRONA: https://krona-career.vercel.app/\n\n— KRONA`,
             html: buildEmailShell({
               heading: escapeHtml(title),
               greeting: `Hi ${escapeHtml(r.name || 'there')},`,
